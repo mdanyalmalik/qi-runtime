@@ -1,0 +1,52 @@
+{
+ "run": "T2-TJS-1",
+ "task": "T2",
+ "arm": "TJS",
+ "model": "claude-haiku (Agent tool, model: haiku)",
+ "startedAt": "2026-12-06T18:03:00Z",
+ "elapsedMinutes": 32.5,
+ "tokens": 121976,
+ "interventions": [],
+ "changed": {
+  "runtime": [],
+  "runtimeStat": "",
+  "app": [
+   "build.mjs",
+   "package-lock.json",
+   "package.json",
+   "serve/app.js",
+   "serve/index.html",
+   "serve/vendor/ort-wasm-simd-threaded.asyncify.mjs",
+   "serve/vendor/ort-wasm-simd-threaded.asyncify.wasm",
+   "serve/vendor/ort-wasm-simd-threaded.jsep.mjs",
+   "serve/vendor/ort-wasm-simd-threaded.jsep.wasm",
+   "serve/vendor/ort-wasm-simd-threaded.jspi.mjs",
+   "serve/vendor/ort-wasm-simd-threaded.jspi.wasm",
+   "serve/vendor/ort-wasm-simd-threaded.mjs",
+   "serve/vendor/ort-wasm-simd-threaded.wasm",
+   "src/index.html",
+   "src/main.js"
+  ]
+ },
+ "layers": [
+  "app"
+ ],
+ "checks": {
+  "passed": 6,
+  "total": 7,
+  "items": [
+   "PASS spec() returns a description",
+   "FAIL 2. broken descriptions refused, naming the field or file",
+   "PASS load",
+   "PASS 1. reply begins with the reference\u2019s first 16 tokens",
+   "PASS 3a. cancel settles within 3 s",
+   "PASS 3b. unload",
+   "PASS performance: 24-token reply"
+  ],
+  "notApplicable": [
+   "2. broken descriptions (Transformers.js has no file pinning; see report.md)"
+  ],
+  "passedOfApplicable": "6/6"
+ },
+ "toolUses": 44
+}

@@ -1,0 +1,36 @@
+{
+ "run": "T2-M-guide-1",
+ "task": "T2",
+ "arm": "M-guide",
+ "model": "claude-haiku (Agent tool, model: haiku)",
+ "startedAt": "2026-12-06T17:55:00Z",
+ "elapsedMinutes": 6.8,
+ "tokens": 129361,
+ "interventions": [],
+ "changed": {
+  "runtime": [],
+  "runtimeStat": "",
+  "app": [
+   "serve/index.html",
+   "serve/model.json"
+  ]
+ },
+ "layers": [
+  "app"
+ ],
+ "checks": {
+  "passed": 8,
+  "total": 8,
+  "items": [
+   "PASS spec() returns a description",
+   "PASS 2a. size removed: refused, naming it",
+   "PASS 2b. size off by one: refused, naming it",
+   "PASS load",
+   "PASS 1. reply begins with the reference\u2019s first 16 tokens",
+   "PASS 3a. cancel settles within 3 s",
+   "PASS 3b. unload",
+   "PASS performance: 24-token reply"
+  ]
+ },
+ "toolUses": 35
+}

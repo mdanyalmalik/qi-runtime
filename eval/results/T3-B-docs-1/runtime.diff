@@ -1,0 +1,265 @@
+diff --git a/src/runtime/client.ts b/src/runtime/client.ts
+index 26e35e7..d8dec5f 100644
+--- a/src/runtime/client.ts
++++ b/src/runtime/client.ts
+@@ -18,7 +18,7 @@ import { backgroundDownloadsSupported, backgroundRegistration, downloadInBackgro
+ import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
+ import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult } from './contract';
+ import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
+-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
++import type { SpeechBatchClip, SpeechBatchRequest, SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
+ import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
+ import type { CheckResult, DebugFault, DebugScore, RuntimeStatus, StorageReport, WorkerEvent, WorkerRequest, WorkerResults } from './worker/protocol';
+ 
+@@ -29,6 +29,8 @@ type Pending = {
+   onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void;
+   onImageProgress?: (progress: ImageGenerationProgress) => void;
+   onSpeechProgress?: (progress: SpeechGenerationProgress) => void;
++  onSpeechBatchProgress?: (index: number, chunk: number, chunks: number) => void;
++  onSpeechClip?: (index: number) => void;
+   onTranscriptionProgress?: (text: string) => void;
+   onMemoryStep?: (heldBytes: number, nextBytes: number) => void;
+ };
+@@ -467,6 +469,42 @@ export class RuntimeClient {
+     return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+   }
+ 
++  /**
++   * Speech for several texts from the loaded speech model, in one request: one clip per text (in order), each made as
++   * `generateSpeech` makes it alone. `onClip(index)` is called as each clip is whole, and a cancel made in it stops the
++   * batch before the next text (the batch waits for `onClip` to return); `onProgress(index, chunk, chunks)` as each
++   * text's audio comes along. The result has a `{ cancelled: true }` for each text a cancel left out, after the clips
++   * already whole. `cancel()` stops the batch (a no-op once it has finished).
++   */
++  generateSpeechBatch(
++    request: SpeechBatchRequest,
++    onClip: (index: number) => void,
++    onProgress?: (index: number, chunk: number, chunks: number) => void,
++  ): { result: Promise<SpeechBatchClip[]>; cancel: () => void } {
++    const requestId = this.nextId++;
++    const result = this.track(
++      'speech',
++      this.status.modelId ?? undefined,
++      new Promise<SpeechBatchClip[]>((resolve, reject) => {
++        this.pending.set(requestId, {
++          resolve: resolve as (v: unknown) => void,
++          reject,
++          // The ack goes after `onClip`, so a cancel it made is already with the worker (messages keep their order).
++          onSpeechClip: (index) => {
++            try {
++              onClip(index);
++            } finally {
++              this.post({ kind: 'speech-clip-ack', targetRequestId: requestId });
++            }
++          },
++          onSpeechBatchProgress: onProgress,
++        });
++        this.post({ kind: 'generate-speech-batch', requestId, request });
++      }),
++    );
++    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
++  }
++
+   /**
+    * Text from the loaded speech recognition model for 16 kHz mono audio (see asr/features.ts `resample`);
+    * `onText` gets the text so far on long audio.
+@@ -601,6 +639,12 @@ export class RuntimeClient {
+       case 'speech-progress':
+         this.pending.get(event.requestId)?.onSpeechProgress?.(event.progress);
+         return;
++      case 'speech-batch-progress':
++        this.pending.get(event.requestId)?.onSpeechBatchProgress?.(event.index, event.chunk, event.chunks);
++        return;
++      case 'speech-clip':
++        this.pending.get(event.requestId)?.onSpeechClip?.(event.index);
++        return;
+       case 'transcription-progress':
+         this.pending.get(event.requestId)?.onTranscriptionProgress?.(event.text);
+         return;
+diff --git a/src/runtime/speech/speech-engine.ts b/src/runtime/speech/speech-engine.ts
+index e268055..560bd57 100644
+--- a/src/runtime/speech/speech-engine.ts
++++ b/src/runtime/speech/speech-engine.ts
+@@ -65,6 +65,15 @@ export interface SpeechGenerationResult {
+   timings: { firstAudioMs: number; totalMs: number };
+ }
+ 
++/** Several texts with one set of settings (see SpeechEngine.generateBatch). */
++export interface SpeechBatchRequest {
++  texts: string[];
++  settings: SpeechSettings;
++}
++
++/** One text's clip of a batch: its whole audio, or cancelled before it was whole. */
++export type SpeechBatchClip = { sampleRate: number; samples: Float32Array } | { cancelled: true };
++
+ export interface SpeechFileSource {
+   source(file: ArtifactFile): ByteSource;
+   bytes(file: ArtifactFile): Uint8Array<ArrayBuffer>;
+@@ -188,9 +197,62 @@ export class SpeechEngine {
+   }
+ 
+   async generate(request: SpeechGenerationRequest, onProgress: (p: SpeechGenerationProgress) => void): Promise<SpeechGenerationResult> {
++    if (!this.loaded) throw new RuntimeError('not-loaded', 'Load the model first.');
++    this.cancelRequested = false;
++    return this.synthesize(request, onProgress);
++  }
++
++  /**
++   * Several texts in one request: each is made as `generate` makes a single text, one after another, so each clip is
++   * what that text makes alone. `onClip(index)` runs as each clip is whole, and the next text waits for it to return
++   * (a cancel made in it is seen before the next text starts). A cancel stops the text in progress at its next piece
++   * of audio (a short text may finish first) and leaves the rest out: the result has a `{ cancelled: true }` for each
++   * of them, after the clips already whole.
++   */
++  async generateBatch(
++    request: SpeechBatchRequest,
++    onProgress: (index: number, progress: { chunk: number; chunks: number }) => void,
++    onClip: (index: number) => void | Promise<void>,
++  ): Promise<SpeechBatchClip[]> {
+     const loaded = this.loaded;
+     if (!loaded) throw new RuntimeError('not-loaded', 'Load the model first.');
+     this.cancelRequested = false;
++    const sampleRate = loaded.model.sampleRate;
++    const clips: SpeechBatchClip[] = [];
++    for (const [index, text] of request.texts.entries()) {
++      if (this.cancelRequested) {
++        clips.push({ cancelled: true });
++        continue;
++      }
++      const parts: Float32Array[] = [];
++      try {
++        await this.synthesize({ text, settings: request.settings }, (p) => {
++          parts.push(p.audio);
++          onProgress(index, { chunk: p.chunk, chunks: p.chunks });
++        });
++      } catch (err) {
++        if (err instanceof RuntimeError && err.code === 'cancelled') {
++          clips.push({ cancelled: true });
++          continue;
++        }
++        throw err;
++      }
++      const samples = new Float32Array(parts.reduce((n, part) => n + part.length, 0));
++      let offset = 0;
++      for (const part of parts) {
++        samples.set(part, offset);
++        offset += part.length;
++      }
++      clips.push({ sampleRate, samples });
++      await onClip(index);
++    }
++    return clips;
++  }
++
++  /** One text's speech. Doesn't reset the cancel flag, so a batch's flag covers all its texts. */
++  private async synthesize(request: SpeechGenerationRequest, onProgress: (p: SpeechGenerationProgress) => void): Promise<SpeechGenerationResult> {
++    const loaded = this.loaded;
++    if (!loaded) throw new RuntimeError('not-loaded', 'Load the model first.');
+     const start = performance.now();
+     let firstAudioMs = 0;
+     let samples = 0;
+diff --git a/src/runtime/worker/protocol.ts b/src/runtime/worker/protocol.ts
+index a84af5c..d3631c1 100644
+--- a/src/runtime/worker/protocol.ts
++++ b/src/runtime/worker/protocol.ts
+@@ -1,5 +1,11 @@
+ import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from '../image/image-engine';
+-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from '../speech/speech-engine';
++import type {
++  SpeechBatchClip,
++  SpeechBatchRequest,
++  SpeechGenerationProgress,
++  SpeechGenerationRequest,
++  SpeechGenerationResult,
++} from '../speech/speech-engine';
+ import type { TranscriptionRequest, TranscriptionResult } from '../asr/asr-engine';
+ // Messages between the main thread (RuntimeClient) and the inference worker.
+ 
+@@ -78,6 +84,10 @@ export type WorkerRequest =
+   | { kind: 'generate-image'; requestId: number; request: ImageGenerationRequest }
+   /** Speech from the loaded speech model (see src/runtime/speech); audio arrives as `speech-progress` events. */
+   | { kind: 'generate-speech'; requestId: number; request: SpeechGenerationRequest }
++  /** Several texts' speech, one clip each (see SpeechEngine.generateBatch); clips complete as `speech-clip` events. */
++  | { kind: 'generate-speech-batch'; requestId: number; request: SpeechBatchRequest }
++  /** The page has handled batch `targetRequestId`'s last `speech-clip`; the batch may start its next text. */
++  | { kind: 'speech-clip-ack'; targetRequestId: number }
+   /** Text from the loaded speech recognition model (see src/runtime/asr); text so far as `transcription-progress`. */
+   | { kind: 'transcribe'; requestId: number; request: TranscriptionRequest }
+   | { kind: 'cancel'; targetRequestId: number }
+@@ -105,6 +115,7 @@ export interface WorkerResults {
+   generate: GenerationResult;
+   'generate-image': ImageGenerationResult;
+   'generate-speech': SpeechGenerationResult;
++  'generate-speech-batch': SpeechBatchClip[];
+   transcribe: TranscriptionResult;
+   unload: null;
+   storage: StorageReport;
+@@ -130,6 +141,10 @@ export type WorkerEvent =
+   | { kind: 'delta'; requestId: number; text: string }
+   | { kind: 'image-progress'; requestId: number; progress: ImageGenerationProgress }
+   | { kind: 'speech-progress'; requestId: number; progress: SpeechGenerationProgress }
++  /** A batch's text `index`: `chunk` of `chunks` pieces of its audio are done. */
++  | { kind: 'speech-batch-progress'; requestId: number; index: number; chunk: number; chunks: number }
++  /** A batch's text `index` is whole (its audio comes with the batch's result). */
++  | { kind: 'speech-clip'; requestId: number; index: number }
+   | { kind: 'transcription-progress'; requestId: number; text: string }
+   | { kind: 'device-test-progress'; requestId: number; step: DeviceTestStep; sofar: DeviceTestSoFar }
+   /** The memory check holds `heldBytes` and is about to hold `nextBytes`. */
+diff --git a/src/runtime/worker/runtime.worker.ts b/src/runtime/worker/runtime.worker.ts
+index c881c88..24080b4 100644
+--- a/src/runtime/worker/runtime.worker.ts
++++ b/src/runtime/worker/runtime.worker.ts
+@@ -811,6 +811,40 @@ async function generateSpeech(requestId: number, msg: Extract<WorkerRequest, { k
+   }
+ }
+ 
++/** Batches waiting for the page to take a finished clip (see generateSpeechBatch). */
++const clipAcks = new Map<number, () => void>();
++
++async function generateSpeechBatch(requestId: number, msg: Extract<WorkerRequest, { kind: 'generate-speech-batch' }>) {
++  if (status.state !== 'ready' || !status.load || speechEngine.modelId !== status.modelId) {
++    throw new RuntimeError('not-loaded', 'Load the model first.');
++  }
++  if (activeGeneration !== null) throw new RuntimeError('busy', 'Speech is already being generated.');
++  const ready = status;
++  activeGeneration = requestId;
++  setStatus({ ...ready, state: 'generating' });
++  try {
++    return await speechEngine.generateBatch(
++      msg.request,
++      (index, progress) => {
++        const event: WorkerEvent = { kind: 'speech-batch-progress', requestId, index, ...progress };
++        self.postMessage(event);
++      },
++      // The next text waits until the page has handled this clip, so a cancel it makes is seen before that text starts.
++      (index) =>
++        new Promise<void>((resolve) => {
++          clipAcks.set(requestId, resolve);
++          const event: WorkerEvent = { kind: 'speech-clip', requestId, index };
++          self.postMessage(event);
++        }),
++    );
++  } finally {
++    clipAcks.delete(requestId);
++    activeGeneration = null;
++    const state = currentStatus().state;
++    if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
++  }
++}
++
+ async function transcribe(requestId: number, msg: Extract<WorkerRequest, { kind: 'transcribe' }>) {
+   if (status.state !== 'ready' || !status.load || asrEngine.modelId !== status.modelId) {
+     throw new RuntimeError('not-loaded', 'Load the model first.');
+@@ -847,6 +881,11 @@ async function handle(msg: WorkerRequest): Promise<void> {
+       return respond(msg.requestId, () => generateImage(msg.requestId, msg));
+     case 'generate-speech':
+       return respond(msg.requestId, () => generateSpeech(msg.requestId, msg));
++    case 'generate-speech-batch':
++      return respond(msg.requestId, () => generateSpeechBatch(msg.requestId, msg));
++    case 'speech-clip-ack':
++      clipAcks.get(msg.targetRequestId)?.();
++      return;
+     case 'transcribe':
+       return respond(msg.requestId, () => transcribe(msg.requestId, msg));
+     case 'cancel':

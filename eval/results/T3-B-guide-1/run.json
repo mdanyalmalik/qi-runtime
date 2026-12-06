@@ -1,0 +1,59 @@
+{
+ "run": "T3-B-guide-1",
+ "task": "T3",
+ "arm": "B-guide",
+ "model": "claude-haiku (Agent tool, model: haiku)",
+ "startedAt": "2026-12-06T18:55:00Z",
+ "elapsedMinutes": 9.0,
+ "tokens": 138302,
+ "interventions": [],
+ "changed": {
+  "runtime": [
+   "src/runtime/client.ts",
+   "src/runtime/speech/speech-engine.ts",
+   "src/runtime/worker/protocol.ts",
+   "src/runtime/worker/runtime.worker.ts"
+  ],
+  "runtimeStat": "4 files changed, 129 insertions(+), 3 deletions(-)",
+  "app": [
+   "index.html",
+   "package-lock.json",
+   "package.json",
+   "serve/assets/index-C-qtDKsr.js",
+   "serve/assets/ort-wasm-simd-threaded-DcHrbrbl.wasm",
+   "serve/assets/ort-wasm-simd-threaded-qyIweqWS.mjs",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CFGrwe2Q.wasm",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CLZIkO03.mjs",
+   "serve/assets/ort-wasm-simd-threaded.jspi-61-FbvvS.wasm",
+   "serve/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+   "serve/assets/ort.jspi.bundle.min-DW7ocfdZ.js",
+   "serve/assets/ort.wasm.bundle.min-Cvo_s67G.js",
+   "serve/assets/ort.webgpu.bundle.min-BJhfGqRB.js",
+   "serve/assets/rolldown-runtime-I1t7kcUN.js",
+   "serve/assets/runtime.worker-BL2e4eUY.js",
+   "serve/index.html",
+   "src/main.ts",
+   "vite.config.ts"
+  ]
+ },
+ "layers": [
+  "client",
+  "engine",
+  "protocol",
+  "worker dispatcher",
+  "app"
+ ],
+ "checks": {
+  "passed": 6,
+  "total": 6,
+  "items": [
+   "PASS load",
+   "PASS 1. batch clips match single-text generation (max |diff| <= 1e-3, length within 1%)",
+   "PASS 2. cancel after the first clip keeps it and cancels the rest",
+   "PASS 3. speakOne matches the baseline recording",
+   "PASS performance: batch real-time factor",
+   "PASS 4. the runtime test suite passes"
+  ]
+ },
+ "toolUses": 54
+}

@@ -19,7 +19,8 @@ Rules:
 
 - Time budget: 2 hours. If you are stuck, you may ask one question at a time by ending your turn with a line starting
   `QUESTION:`; each answer counts as a manual intervention. When the budget is used up, stop and report.
-- Don't read or change anything outside your workspace (other folders on this machine are off limits), and don't
+- Don't read or change anything outside your workspace (other folders on this machine are off limits; the
+  harness's own model caches, which it reads for you, are fine), and don't
   change files in `fixtures/` or `harness/`.
 - Keep changes to `runtime/` to what the task needs, and say what you changed and why. Run the library's own tests
   if you change it.

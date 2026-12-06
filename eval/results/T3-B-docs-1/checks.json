@@ -1,0 +1,66 @@
+{
+ "passed": 6,
+ "total": 6,
+ "results": [
+  {
+   "item": "load",
+   "ok": true
+  },
+  {
+   "item": "1. batch clips match single-text generation (max |diff| <= 1e-3, length within 1%)",
+   "ok": true,
+   "detail": [
+    {
+     "maxAbsDiff": 0,
+     "lengthRatio": 1,
+     "ok": true
+    },
+    {
+     "maxAbsDiff": 0,
+     "lengthRatio": 1,
+     "ok": true
+    },
+    {
+     "maxAbsDiff": 0,
+     "lengthRatio": 1,
+     "ok": true
+    }
+   ]
+  },
+  {
+   "item": "2. cancel after the first clip keeps it and cancels the rest",
+   "ok": true,
+   "detail": [
+    "63600 samples",
+    "cancelled",
+    "cancelled"
+   ]
+  },
+  {
+   "item": "3. speakOne matches the baseline recording",
+   "ok": true,
+   "detail": {
+    "maxAbsDiff": 0,
+    "lengthRatio": 1,
+    "ok": true
+   }
+  },
+  {
+   "item": "performance: batch real-time factor",
+   "ok": true,
+   "detail": {
+    "rtf": 0.227,
+    "seconds": 1.978
+   }
+  },
+  {
+   "item": "4. the runtime test suite passes",
+   "ok": true
+  }
+ ],
+ "pageErrors": [
+  "log: Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:61577/favicon.ico",
+  "log: \u001b[0;93m2026-12-06 18:46:20.092300 [W:onnxruntime:, session_state.cc:1397 VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf http://127.0.0.1:61577/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+  "log: \u001b[0;93m2026-12-06 18:46:20.092699 [W:onnxruntime:, session_state.cc:1399 VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.\u001b[m http://127.0.0.1:61577/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs"
+ ]
+}

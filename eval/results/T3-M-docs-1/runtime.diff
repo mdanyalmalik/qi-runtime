@@ -1,0 +1,271 @@
+diff --git a/README.md b/README.md
+index 978b8ce..bd491bf 100644
+--- a/README.md
++++ b/README.md
+@@ -55,7 +55,9 @@ Every model kind has a method on the client, and all of them are one call undern
+ | speech to text | `client.load('whisper-tiny')` | `client.transcribe({ audio, language }, onText)` = `run('speech.transcribe', …)` |
+ | image | `client.load('sdxs-512-dreamshaper')` | `client.generateImage({ prompt, settings }, onStep)` = `run('image.generate', …)` |
+ 
+-Each returns `{ result, cancel }`. `client.getStatus()` and `client.subscribe(listener)` follow loads (downloading,
++Each returns `{ result, cancel }`. Speech also takes several texts in one request: `client.generateSpeechBatch({ texts,
++settings }, onClip)` makes one clip per text, in order, and `onClip({ index, audio, sampleRate })` gets each clip as
++soon as it is whole; a `cancel()` leaves the clips already made and `{ cancelled: true }` for the rest. `client.getStatus()` and `client.subscribe(listener)` follow loads (downloading,
+ verifying, loading…), `client.getStorage()` what's saved, `client.unload()` frees the GPU, `client.deleteModel(id)` the
+ storage. Errors are `RuntimeError`s with a `code` (`'download-failed'`, `'out-of-memory'`, `'cancelled'`…) and
+ `retryable`. If the worker crashes or the GPU is lost, the status says `needsRestart` and the next `load` starts a
+diff --git a/src/index.ts b/src/index.ts
+index 4a7dc78..ed3d3b8 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -25,7 +25,14 @@ export {
+   type RuntimeErrorInfo,
+ } from './runtime/contract';
+ export type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './runtime/image/image-engine';
+-export type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './runtime/speech/speech-engine';
++export type {
++  SpeechBatchProgress,
++  SpeechBatchRequest,
++  SpeechBatchResult,
++  SpeechGenerationProgress,
++  SpeechGenerationRequest,
++  SpeechGenerationResult,
++} from './runtime/speech/speech-engine';
+ export type { TranscriptionRequest, TranscriptionResult } from './runtime/asr/asr-engine';
+ 
+ // Models: the built-in catalogues, and registering more.
+diff --git a/src/runtime/client.ts b/src/runtime/client.ts
+index d285d59..4694d30 100644
+--- a/src/runtime/client.ts
++++ b/src/runtime/client.ts
+@@ -23,7 +23,14 @@ import { TASK_STEPS, type TaskHandle, type TaskName, type TaskProgress, type Tas
+ import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
+ import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult, type PipelineOptions } from './contract';
+ import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
+-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
++import type {
++  SpeechBatchProgress,
++  SpeechBatchRequest,
++  SpeechBatchResult,
++  SpeechGenerationProgress,
++  SpeechGenerationRequest,
++  SpeechGenerationResult,
++} from './speech/speech-engine';
+ import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
+ import type { CheckResult, DebugFault, DebugScore, RuntimeStatus, StorageReport, WorkerConfig, WorkerEvent, WorkerRequest, WorkerResults } from './worker/protocol';
+ import { DEV } from '../config/env';
+@@ -510,6 +517,18 @@ export class RuntimeClient {
+     return this.run('speech.generate', request, onProgress);
+   }
+ 
++  /**
++   * Several texts from the loaded speech model in one request: one clip per text, in order. `onClip` gets each clip as
++   * soon as it is whole (its text's position and the audio). `cancel` stops the batch: the result then has the clips
++   * already complete and `{ cancelled: true }` for the rest.
++   */
++  generateSpeechBatch(
++    request: SpeechBatchRequest,
++    onClip?: (clip: SpeechBatchProgress) => void,
++  ): { result: Promise<SpeechBatchResult>; cancel: () => void } {
++    return this.run('speech.generate-batch', request, onClip);
++  }
++
+   /**
+    * Text from the loaded speech recognition model for 16 kHz mono audio (see asr/features.ts `resample`);
+    * `onText` gets the text so far on long audio.
+diff --git a/src/runtime/speech/speech-engine.ts b/src/runtime/speech/speech-engine.ts
+index 52702f5..978bcba 100644
+--- a/src/runtime/speech/speech-engine.ts
++++ b/src/runtime/speech/speech-engine.ts
+@@ -70,6 +70,24 @@ export interface SpeechGenerationResult {
+   timings: { firstAudioMs: number; totalMs: number };
+ }
+ 
++/** Several texts for the loaded speech model, one clip each, in order (`generateBatch`). */
++export interface SpeechBatchRequest {
++  texts: string[];
++  settings: SpeechSettings;
++  pipelineOptions?: PipelineOptions;
++}
++
++/** A clip of a batch, handed out as soon as it is whole: `index` is its text's position in `texts`. */
++export interface SpeechBatchProgress {
++  index: number;
++  /** The whole clip (mono, at the model's sample rate). */
++  audio: Float32Array;
++  sampleRate: number;
++}
++
++/** One entry per text, in order: the clip's result (its audio came in the progress event), or `cancelled` if not made. */
++export type SpeechBatchResult = (SpeechGenerationResult | { cancelled: true })[];
++
+ export interface SpeechFileSource {
+   source(file: ArtifactFile): ByteSource;
+   bytes(file: ArtifactFile): Uint8Array<ArrayBuffer>;
+@@ -208,6 +226,58 @@ export class SpeechEngine {
+       samples += audio.length;
+       onProgress({ audio, chunk, chunks });
+     };
++    await this.synthesize(loaded, request, emit);
++    return { sampleRate: loaded.model.sampleRate, samples, timings: { firstAudioMs, totalMs: performance.now() - start } };
++  }
++
++  /**
++   * Several texts with the loaded model, one after another: each is generated exactly as `generate` would generate it
++   * alone (same settings, same pipeline), and its clip is handed to `onClip` as soon as it is whole. A cancel stops
++   * the batch at the next point the pipeline checks: the text in progress, and every text after it, come back as
++   * `{ cancelled: true }`; the clips already complete are kept. Other errors reject the batch.
++   */
++  async generateBatch(request: SpeechBatchRequest, onClip: (clip: SpeechBatchProgress) => void): Promise<SpeechBatchResult> {
++    const loaded = this.loaded;
++    if (!loaded) throw new RuntimeError('not-loaded', 'Load the model first.');
++    this.cancelRequested = false;
++    const results: SpeechBatchResult = [];
++    for (const [index, text] of request.texts.entries()) {
++      if (this.cancelRequested) {
++        results.push({ cancelled: true });
++        continue;
++      }
++      const start = performance.now();
++      let firstAudioMs = 0;
++      const pieces: Float32Array[] = [];
++      const emit = (audio: Float32Array) => {
++        if (!firstAudioMs) firstAudioMs = performance.now() - start;
++        pieces.push(audio);
++      };
++      try {
++        await this.synthesize(loaded, { text, settings: request.settings, pipelineOptions: request.pipelineOptions }, emit);
++      } catch (err) {
++        if (err instanceof RuntimeError && err.code === 'cancelled') {
++          results.push({ cancelled: true });
++          continue;
++        }
++        throw err;
++      }
++      // A cancel that landed while this text was being made: its clip is not complete for the caller.
++      if (this.cancelRequested) {
++        results.push({ cancelled: true });
++        continue;
++      }
++      const audio = new Float32Array(pieces.reduce((n, p) => n + p.length, 0));
++      pieces.reduce((at, p) => (audio.set(p, at), at + p.length), 0);
++      const sampleRate = loaded.model.sampleRate;
++      results.push({ sampleRate, samples: audio.length, timings: { firstAudioMs, totalMs: performance.now() - start } });
++      onClip({ index, sampleRate, audio });
++    }
++    return results;
++  }
++
++  /** The model's pipeline makes the audio of one text, handing it out in pieces through `emit`. */
++  private async synthesize(loaded: Loaded, request: SpeechGenerationRequest, emit: (audio: Float32Array, chunk: number, chunks: number) => void): Promise<void> {
+     const pipeline = loaded.pipeline;
+     switch (pipeline.kind) {
+       case 'supertonic':
+@@ -262,7 +332,6 @@ export class SpeechEngine {
+         await this.zonos(loaded, pipeline, request, emit);
+         break;
+     }
+-    return { sampleRate: loaded.model.sampleRate, samples, timings: { firstAudioMs, totalMs: performance.now() - start } };
+   }
+ 
+   private throwIfCancelled(): void {
+diff --git a/src/runtime/tasks.ts b/src/runtime/tasks.ts
+index 647b032..b82cff7 100644
+--- a/src/runtime/tasks.ts
++++ b/src/runtime/tasks.ts
+@@ -11,7 +11,14 @@
+ 
+ import type { ChatTurn, GenerationRequest, GenerationResult } from './contract';
+ import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
+-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
++import type {
++  SpeechBatchProgress,
++  SpeechBatchRequest,
++  SpeechBatchResult,
++  SpeechGenerationProgress,
++  SpeechGenerationRequest,
++  SpeechGenerationResult,
++} from './speech/speech-engine';
+ import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
+ import type { RiskyStep } from './breadcrumbs';
+ 
+@@ -22,6 +29,8 @@ export interface RuntimeTasks {
+   'image.generate': { request: ImageGenerationRequest; progress: ImageGenerationProgress; result: ImageGenerationResult };
+   /** Speech from the loaded speech model; progress hands over the audio a piece of text at a time. */
+   'speech.generate': { request: SpeechGenerationRequest; progress: SpeechGenerationProgress; result: SpeechGenerationResult };
++  /** Several texts' speech from the loaded speech model, one clip each; progress is each clip as soon as it's whole. */
++  'speech.generate-batch': { request: SpeechBatchRequest; progress: SpeechBatchProgress; result: SpeechBatchResult };
+   /** Text from the loaded speech recognition model for 16 kHz mono audio; progress is the text so far. */
+   'speech.transcribe': { request: TranscriptionRequest; progress: string; result: TranscriptionResult };
+   /** How many tokens a conversation takes as the loaded chat model's prompt (no progress). */
+@@ -37,6 +46,7 @@ export type TaskResult<K extends TaskName> = RuntimeTasks[K]['result'];
+ export const TASK_STEPS: Partial<Record<TaskName, RiskyStep>> = {
+   'image.generate': 'image',
+   'speech.generate': 'speech',
++  'speech.generate-batch': 'speech',
+   'speech.transcribe': 'transcribe',
+ };
+ 
+diff --git a/src/runtime/worker/task-handlers.test.ts b/src/runtime/worker/task-handlers.test.ts
+index 2a3da13..3db8a12 100644
+--- a/src/runtime/worker/task-handlers.test.ts
++++ b/src/runtime/worker/task-handlers.test.ts
+@@ -16,6 +16,7 @@ function fakes() {
+     image: engine('image', { generate: (_r, on) => ((on as (p: unknown) => void)({ step: 1 }), Promise.resolve({ width: 1 })) }),
+     speech: engine('speech', {
+       generate: (_r, on) => ((on as (p: unknown) => void)({ audio: new Float32Array(4) }), Promise.resolve({ sampleRate: 24000 })),
++      generateBatch: (_r, on) => ((on as (p: unknown) => void)({ index: 0, sampleRate: 24000, audio: new Float32Array(4) }), Promise.resolve([{ sampleRate: 24000 }])),
+     }),
+     transcribe: engine('transcribe', { transcribe: (_r, on) => ((on as (t: string) => void)('so far'), Promise.resolve({ text: 'done' })) }),
+   } as unknown as Engines;
+@@ -27,6 +28,7 @@ describe('TASK_HANDLERS', () => {
+     ['chat.generate', 'chat.generate', 'hi'],
+     ['image.generate', 'image.generate', { step: 1 }],
+     ['speech.generate', 'speech.generate', undefined],
++    ['speech.generate-batch', 'speech.generateBatch', undefined],
+     ['speech.transcribe', 'transcribe.transcribe', 'so far'],
+     ['chat.count-tokens', 'chat.countTokens', undefined],
+   ];
+@@ -38,7 +40,7 @@ describe('TASK_HANDLERS', () => {
+     await handler.run(engines, {}, { requestId: 1, progress: (p: unknown, t?: Transferable[]) => (progress.push(p), transfers.push(t)) });
+     expect(calls).toEqual([call]);
+     if (firstProgress !== undefined) expect(progress[0]).toEqual(firstProgress);
+-    if (task === 'speech.generate') expect(transfers[0]).toHaveLength(1); // audio is handed over, not copied
++    if (task === 'speech.generate' || task === 'speech.generate-batch') expect(transfers[0]).toHaveLength(1); // audio is handed over, not copied
+   });
+ 
+   it('covers every task, each with an engine', () => {
+diff --git a/src/runtime/worker/task-handlers.ts b/src/runtime/worker/task-handlers.ts
+index 6687ea8..04cdbc4 100644
+--- a/src/runtime/worker/task-handlers.ts
++++ b/src/runtime/worker/task-handlers.ts
+@@ -51,6 +51,11 @@ export const TASK_HANDLERS: { [K in TaskName]: TaskHandler<K> } = {
+     busy: 'Speech is already being generated.',
+     run: (e, request, c) => e.speech.generate(request, (p) => c.progress(p, [p.audio.buffer])),
+   },
++  'speech.generate-batch': {
++    engine: 'speech',
++    busy: 'Speech is already being generated.',
++    run: (e, request, c) => e.speech.generateBatch(request, (clip) => c.progress(clip, [clip.audio.buffer])),
++  },
+   'speech.transcribe': {
+     engine: 'transcribe',
+     busy: 'A transcription is already running.',
+diff --git a/tools/smoke/page.js b/tools/smoke/page.js
+index 0ea597d..eeef476 100644
+--- a/tools/smoke/page.js
++++ b/tools/smoke/page.js
+@@ -87,6 +87,14 @@ window.smoke = {
+   /** The model's other tasks, each with a minimal check (chat: 'chat.count-tokens'). */
+   async extraTasks() {
+     const model = findAnyModel(config.modelId);
++    if (model.task === 'speech') {
++      // Batch: one clip per text, each clip as it is whole; the clips match the texts made alone in length order.
++      const texts = ['Good morning.', 'Thank you for listening.'];
++      const clips = [];
++      const batch = await client.generateSpeechBatch({ texts, settings: model.spec.defaults }, (clip) => clips.push(clip.index)).result;
++      const ok = batch.length === 2 && batch.every((r) => 'samples' in r && r.samples > 0) && clips.join() === '0,1';
++      return [{ task: 'speech.generate-batch', ok, value: batch.map((r) => ('samples' in r ? r.samples : 'cancelled')) }];
++    }
+     if (model.task !== 'chat') return [];
+     const turns = [{ role: 'user', content: 'Hello there.' }];
+     const one = await client.run('chat.count-tokens', { turns }).result;

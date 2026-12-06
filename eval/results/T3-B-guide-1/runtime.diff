@@ -1,0 +1,237 @@
+diff --git a/src/runtime/client.ts b/src/runtime/client.ts
+index 26e35e7..08c08ad 100644
+--- a/src/runtime/client.ts
++++ b/src/runtime/client.ts
+@@ -18,7 +18,14 @@ import { backgroundDownloadsSupported, backgroundRegistration, downloadInBackgro
+ import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
+ import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult } from './contract';
+ import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
+-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
++import type {
++  SpeechBatchClip,
++  SpeechBatchOutput,
++  SpeechBatchRequest,
++  SpeechGenerationProgress,
++  SpeechGenerationRequest,
++  SpeechGenerationResult,
++} from './speech/speech-engine';
+ import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
+ import type { CheckResult, DebugFault, DebugScore, RuntimeStatus, StorageReport, WorkerEvent, WorkerRequest, WorkerResults } from './worker/protocol';
+ 
+@@ -29,6 +36,7 @@ type Pending = {
+   onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void;
+   onImageProgress?: (progress: ImageGenerationProgress) => void;
+   onSpeechProgress?: (progress: SpeechGenerationProgress) => void;
++  onSpeechClip?: (index: number, clip: SpeechBatchClip) => void;
+   onTranscriptionProgress?: (text: string) => void;
+   onMemoryStep?: (heldBytes: number, nextBytes: number) => void;
+ };
+@@ -467,6 +475,35 @@ export class RuntimeClient {
+     return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+   }
+ 
++  /**
++   * Speech for several texts in one request, with the loaded speech model and the request's settings. `onClip(index)`
++   * is called as each text's clip is complete. The result has one entry per text, in order: its clip, or
++   * `{ cancelled: true }` when `cancel()` stopped the batch before that text completed. Other failures reject.
++   */
++  generateSpeechBatch(
++    request: SpeechBatchRequest,
++    onClip: (index: number, clip: SpeechBatchClip) => void,
++  ): { result: Promise<SpeechBatchOutput[]>; cancel: () => void } {
++    const requestId = this.nextId++;
++    const clips: SpeechBatchOutput[] = request.texts.map(() => ({ cancelled: true as const }));
++    const result = this.track(
++      'speech',
++      this.status.modelId ?? undefined,
++      new Promise<SpeechBatchOutput[]>((resolve, reject) => {
++        this.pending.set(requestId, {
++          resolve: () => resolve(clips), // the clips arrived as events, before this result
++          reject,
++          onSpeechClip: (index, clip) => {
++            clips[index] = clip;
++            onClip(index, clip);
++          },
++        });
++        this.post({ kind: 'generate-speech-batch', requestId, request });
++      }),
++    );
++    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
++  }
++
+   /**
+    * Text from the loaded speech recognition model for 16 kHz mono audio (see asr/features.ts `resample`);
+    * `onText` gets the text so far on long audio.
+@@ -601,6 +638,9 @@ export class RuntimeClient {
+       case 'speech-progress':
+         this.pending.get(event.requestId)?.onSpeechProgress?.(event.progress);
+         return;
++      case 'speech-clip':
++        this.pending.get(event.requestId)?.onSpeechClip?.(event.index, event.clip);
++        return;
+       case 'transcription-progress':
+         this.pending.get(event.requestId)?.onTranscriptionProgress?.(event.text);
+         return;
+diff --git a/src/runtime/speech/speech-engine.ts b/src/runtime/speech/speech-engine.ts
+index e268055..f9b75da 100644
+--- a/src/runtime/speech/speech-engine.ts
++++ b/src/runtime/speech/speech-engine.ts
+@@ -65,6 +65,22 @@ export interface SpeechGenerationResult {
+   timings: { firstAudioMs: number; totalMs: number };
+ }
+ 
++/** Several texts in one request, all with the same settings (see SpeechEngine.generateBatch). */
++export interface SpeechBatchRequest {
++  texts: string[];
++  settings: SpeechSettings;
++}
++
++/** One text's whole clip, as a batch hands it out: the same audio `generate` gives for that text alone. */
++export interface SpeechBatchClip {
++  sampleRate: number;
++  audio: Float32Array;
++  timings: { firstAudioMs: number; totalMs: number };
++}
++
++/** A batch's clip for one text: its audio, or `cancelled` when the batch was stopped before it completed. */
++export type SpeechBatchOutput = SpeechBatchClip | { cancelled: true };
++
+ export interface SpeechFileSource {
+   source(file: ArtifactFile): ByteSource;
+   bytes(file: ArtifactFile): Uint8Array<ArrayBuffer>;
+@@ -199,6 +215,48 @@ export class SpeechEngine {
+       samples += audio.length;
+       onProgress({ audio, chunk, chunks });
+     };
++    await this.run(loaded, request, emit);
++    return { sampleRate: loaded.model.sampleRate, samples, timings: { firstAudioMs, totalMs: performance.now() - start } };
++  }
++
++  /**
++   * Several texts in one request, one after another with the same settings: `onClip` gets each text's whole clip as
++   * soon as it is complete, which is the audio `generate` gives that text alone. Stops at the first cancel: the text
++   * in progress and the rest are not reported (a text whose run finished after the cancel counts as not complete).
++   * Other errors reject, and the clips already reported stay with the caller.
++   */
++  async generateBatch(request: SpeechBatchRequest, onClip: (index: number, clip: SpeechBatchClip) => void): Promise<void> {
++    const loaded = this.loaded;
++    if (!loaded) throw new RuntimeError('not-loaded', 'Load the model first.');
++    this.cancelRequested = false;
++    for (const [index, text] of request.texts.entries()) {
++      if (this.cancelRequested) return;
++      const start = performance.now();
++      let firstAudioMs = 0;
++      const parts: Float32Array[] = [];
++      const emit = (audio: Float32Array) => {
++        if (!firstAudioMs) firstAudioMs = performance.now() - start;
++        parts.push(audio);
++      };
++      try {
++        await this.run(loaded, { text, settings: request.settings }, emit);
++      } catch (err) {
++        if (err instanceof RuntimeError && err.code === 'cancelled') return;
++        throw err;
++      }
++      if (this.cancelRequested) return;
++      const audio = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
++      let offset = 0;
++      for (const part of parts) {
++        audio.set(part, offset);
++        offset += part.length;
++      }
++      onClip(index, { sampleRate: loaded.model.sampleRate, audio, timings: { firstAudioMs, totalMs: performance.now() - start } });
++    }
++  }
++
++  /** The pipeline's generation for one text; `emit` gets its audio as it is made (see generate and generateBatch). */
++  private async run(loaded: Loaded, request: SpeechGenerationRequest, emit: (audio: Float32Array, chunk: number, chunks: number) => void): Promise<void> {
+     const pipeline = loaded.pipeline;
+     switch (pipeline.kind) {
+       case 'supertonic':
+@@ -253,7 +311,6 @@ export class SpeechEngine {
+         await this.zonos(loaded, pipeline, request, emit);
+         break;
+     }
+-    return { sampleRate: loaded.model.sampleRate, samples, timings: { firstAudioMs, totalMs: performance.now() - start } };
+   }
+ 
+   private throwIfCancelled(): void {
+diff --git a/src/runtime/worker/protocol.ts b/src/runtime/worker/protocol.ts
+index a84af5c..92f1349 100644
+--- a/src/runtime/worker/protocol.ts
++++ b/src/runtime/worker/protocol.ts
+@@ -1,5 +1,5 @@
+ import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from '../image/image-engine';
+-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from '../speech/speech-engine';
++import type { SpeechBatchClip, SpeechBatchRequest, SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from '../speech/speech-engine';
+ import type { TranscriptionRequest, TranscriptionResult } from '../asr/asr-engine';
+ // Messages between the main thread (RuntimeClient) and the inference worker.
+ 
+@@ -78,6 +78,8 @@ export type WorkerRequest =
+   | { kind: 'generate-image'; requestId: number; request: ImageGenerationRequest }
+   /** Speech from the loaded speech model (see src/runtime/speech); audio arrives as `speech-progress` events. */
+   | { kind: 'generate-speech'; requestId: number; request: SpeechGenerationRequest }
++  /** Several texts for the loaded speech model; each text's clip arrives as a `speech-clip` event when complete. */
++  | { kind: 'generate-speech-batch'; requestId: number; request: SpeechBatchRequest }
+   /** Text from the loaded speech recognition model (see src/runtime/asr); text so far as `transcription-progress`. */
+   | { kind: 'transcribe'; requestId: number; request: TranscriptionRequest }
+   | { kind: 'cancel'; targetRequestId: number }
+@@ -105,6 +107,8 @@ export interface WorkerResults {
+   generate: GenerationResult;
+   'generate-image': ImageGenerationResult;
+   'generate-speech': SpeechGenerationResult;
++  /** The clips went out as `speech-clip` events; nothing more to report. */
++  'generate-speech-batch': null;
+   transcribe: TranscriptionResult;
+   unload: null;
+   storage: StorageReport;
+@@ -130,6 +134,8 @@ export type WorkerEvent =
+   | { kind: 'delta'; requestId: number; text: string }
+   | { kind: 'image-progress'; requestId: number; progress: ImageGenerationProgress }
+   | { kind: 'speech-progress'; requestId: number; progress: SpeechGenerationProgress }
++  /** Text `index` of a speech batch is complete: its whole clip (`audio` is transferred). */
++  | { kind: 'speech-clip'; requestId: number; index: number; clip: SpeechBatchClip }
+   | { kind: 'transcription-progress'; requestId: number; text: string }
+   | { kind: 'device-test-progress'; requestId: number; step: DeviceTestStep; sofar: DeviceTestSoFar }
+   /** The memory check holds `heldBytes` and is about to hold `nextBytes`. */
+diff --git a/src/runtime/worker/runtime.worker.ts b/src/runtime/worker/runtime.worker.ts
+index c881c88..97cd7e7 100644
+--- a/src/runtime/worker/runtime.worker.ts
++++ b/src/runtime/worker/runtime.worker.ts
+@@ -811,6 +811,27 @@ async function generateSpeech(requestId: number, msg: Extract<WorkerRequest, { k
+   }
+ }
+ 
++async function generateSpeechBatch(requestId: number, msg: Extract<WorkerRequest, { kind: 'generate-speech-batch' }>) {
++  if (status.state !== 'ready' || !status.load || speechEngine.modelId !== status.modelId) {
++    throw new RuntimeError('not-loaded', 'Load the model first.');
++  }
++  if (activeGeneration !== null) throw new RuntimeError('busy', 'Speech is already being generated.');
++  const ready = status;
++  activeGeneration = requestId;
++  setStatus({ ...ready, state: 'generating' });
++  try {
++    await speechEngine.generateBatch(msg.request, (index, clip) => {
++      const event: WorkerEvent = { kind: 'speech-clip', requestId, index, clip };
++      self.postMessage(event, { transfer: [clip.audio.buffer] });
++    });
++    return null;
++  } finally {
++    activeGeneration = null;
++    const state = currentStatus().state;
++    if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
++  }
++}
++
+ async function transcribe(requestId: number, msg: Extract<WorkerRequest, { kind: 'transcribe' }>) {
+   if (status.state !== 'ready' || !status.load || asrEngine.modelId !== status.modelId) {
+     throw new RuntimeError('not-loaded', 'Load the model first.');
+@@ -847,6 +868,8 @@ async function handle(msg: WorkerRequest): Promise<void> {
+       return respond(msg.requestId, () => generateImage(msg.requestId, msg));
+     case 'generate-speech':
+       return respond(msg.requestId, () => generateSpeech(msg.requestId, msg));
++    case 'generate-speech-batch':
++      return respond(msg.requestId, () => generateSpeechBatch(msg.requestId, msg));
+     case 'transcribe':
+       return respond(msg.requestId, () => transcribe(msg.requestId, msg));
+     case 'cancel':

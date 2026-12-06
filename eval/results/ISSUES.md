@@ -35,3 +35,5 @@
 7. **Registered models in the baseline lose their files on every new worker** (T2-B-docs-1 found it while adding
    registration to the baseline): the store deletes files no catalogue model lists. The modified version already
    handles this (the client sends registrations before the store starts); noted as evidence for the design.
+8. **Checker limitation (eval, not runtime)**: T2 check 2 only recognises file sizes named `sizeBytes`; a spec
+   shaped differently (T2-TJS-1 used `size`) can't be exercised. Scored N/A for Transformers.js per RUNNING.md.

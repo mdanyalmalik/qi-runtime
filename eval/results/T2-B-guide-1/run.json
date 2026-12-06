@@ -1,0 +1,64 @@
+{
+ "run": "T2-B-guide-1",
+ "task": "T2",
+ "arm": "B-guide",
+ "model": "claude-haiku (Agent tool, model: haiku)",
+ "startedAt": "2026-12-06T17:42:00Z",
+ "elapsedMinutes": 7.2,
+ "tokens": 166331,
+ "interventions": [],
+ "changed": {
+  "runtime": [
+   "src/catalogue/models.ts",
+   "src/catalogue/registered.test.ts",
+   "src/catalogue/registered.ts",
+   "src/runtime/client.ts",
+   "src/runtime/worker/protocol.ts",
+   "src/runtime/worker/runtime.worker.ts"
+  ],
+  "runtimeStat": "6 files changed, 198 insertions(+), 1 deletion(-)",
+  "app": [
+   "index.html",
+   "package-lock.json",
+   "package.json",
+   "serve/assets/index-Dp9KpMHR.js",
+   "serve/assets/ort-wasm-simd-threaded-DcHrbrbl.wasm",
+   "serve/assets/ort-wasm-simd-threaded-qyIweqWS.mjs",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CFGrwe2Q.wasm",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CLZIkO03.mjs",
+   "serve/assets/ort-wasm-simd-threaded.jspi-61-FbvvS.wasm",
+   "serve/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+   "serve/assets/ort.jspi.min-DBzPWVQA.js",
+   "serve/assets/ort.wasm.min-C-8u33Sh.js",
+   "serve/assets/ort.webgpu.min-Cg4txGuW.js",
+   "serve/assets/rolldown-runtime-I1t7kcUN.js",
+   "serve/assets/runtime.worker-xpGG9lx9.js",
+   "serve/index.html",
+   "src/main.ts",
+   "src/spec.ts",
+   "vite.config.ts"
+  ]
+ },
+ "layers": [
+  "catalogue",
+  "client",
+  "protocol",
+  "worker dispatcher",
+  "app"
+ ],
+ "checks": {
+  "passed": 8,
+  "total": 8,
+  "items": [
+   "PASS spec() returns a description",
+   "PASS 2a. size removed: refused, naming it",
+   "PASS 2b. size off by one: refused, naming it",
+   "PASS load",
+   "PASS 1. reply begins with the reference\u2019s first 16 tokens",
+   "PASS 3a. cancel settles within 3 s",
+   "PASS 3b. unload",
+   "PASS performance: 24-token reply"
+  ]
+ },
+ "toolUses": 57
+}

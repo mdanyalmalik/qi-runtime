@@ -1,0 +1,63 @@
+{
+ "passed": 8,
+ "total": 8,
+ "results": [
+  {
+   "item": "spec() returns a description",
+   "ok": true
+  },
+  {
+   "item": "2a. size removed: refused, naming it",
+   "ok": true,
+   "detail": {
+    "file": "onnx/model_q4f16.onnx",
+    "outcome": "ModelSpecError: Model spec \"qwen2.5-0.5b-instruct-onnx-community\" is invalid:\n  spec.artifacts[0].graph.sizeBytes: expected an integer > 0, got nothing\n    at validateModel (http://127.0.0.1:58740/qi-runtime/index.js:488:33)\n    at Array.map (<anonymous>)\n    at validateModels (http://127.0.0.1:58740/qi-runtime/index.js:493:21)\n    at Object.register (http://127.0.0.1:58740/:44:27)\n    at <anonymous>:1:9"
+   }
+  },
+  {
+   "item": "2b. size off by one: refused, naming it",
+   "ok": true,
+   "detail": {
+    "file": "tokenizer.json",
+    "outcome": "RuntimeError: tokenizer.json: expected 7031674 bytes, received 7031673\n    at RuntimeClient.onEvent (http://127.0.0.1:58740/qi-runtime/index.js:1266:47)\n    at worker.onmessage (http://127.0.0.1:58740/qi-runtime/index.js:1183:9)"
+   }
+  },
+  {
+   "item": "load",
+   "ok": true
+  },
+  {
+   "item": "1. reply begins with the reference’s first 16 tokens",
+   "ok": true,
+   "detail": {
+    "reply": "The sky is blue because it reflects the sunlight directly, which causes the light to scatter and bend as it passes through the",
+    "expected": "The sky is blue because it reflects the sunlight directly, which causes the light to"
+   }
+  },
+  {
+   "item": "3a. cancel settles within 3 s",
+   "ok": true,
+   "detail": {
+    "outcome": "resolved",
+    "ms": 2,
+    "delay": 800
+   }
+  },
+  {
+   "item": "3b. unload",
+   "ok": true
+  },
+  {
+   "item": "performance: 24-token reply",
+   "ok": true,
+   "detail": {
+    "seconds": 0.433
+   }
+  }
+ ],
+ "pageErrors": [
+  "log: \u001b[0;93m2026-12-06 18:06:30.780199 [W:onnxruntime:, graph.cc:5607 CleanUnusedInitializersAndNodeArgs] Removing initializer 'model.embed_tokens.weight'. It is not used by any node and should be removed from the model.\u001b[m http://127.0.0.1:58740/qi-runtime/ort/ort-wasm-simd-threaded.jspi.mjs",
+  "log: \u001b[0;93m2026-12-06 18:06:31.009900 [W:onnxruntime:, session_state.cc:1397 VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf http://127.0.0.1:58740/qi-runtime/ort/ort-wasm-simd-threaded.jspi.mjs",
+  "log: \u001b[0;93m2026-12-06 18:06:31.010000 [W:onnxruntime:, session_state.cc:1399 VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.\u001b[m http://127.0.0.1:58740/qi-runtime/ort/ort-wasm-simd-threaded.jspi.mjs"
+ ]
+}

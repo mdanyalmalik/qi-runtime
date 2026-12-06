@@ -1,0 +1,48 @@
+{
+ "passed": 6,
+ "total": 7,
+ "results": [
+  {
+   "item": "spec() returns a description",
+   "ok": true
+  },
+  {
+   "item": "2. broken descriptions refused, naming the field or file",
+   "ok": false,
+   "detail": "no sizeBytes fields found in spec()"
+  },
+  {
+   "item": "load",
+   "ok": true
+  },
+  {
+   "item": "1. reply begins with the reference’s first 16 tokens",
+   "ok": true,
+   "detail": {
+    "reply": "The sky is blue because it reflects the sunlight directly, which causes the light to scatter and bend as it travels through the",
+    "expected": "The sky is blue because it reflects the sunlight directly, which causes the light to"
+   }
+  },
+  {
+   "item": "3a. cancel settles within 3 s",
+   "ok": true,
+   "detail": {
+    "outcome": "resolved",
+    "ms": 432,
+    "delay": 800
+   }
+  },
+  {
+   "item": "3b. unload",
+   "ok": true
+  },
+  {
+   "item": "performance: 24-token reply",
+   "ok": true,
+   "detail": {
+    "seconds": 11.24
+   }
+  }
+ ],
+ "pageErrors": []
+}
