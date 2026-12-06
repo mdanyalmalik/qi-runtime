@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { UnigramTokenizer } from '../../tokenizer/unigram-tokenizer';
 import { pocketChunks, preparePocketText, splitPocketText } from './pocket-text';
 import fixtures from './pocket-text.fixtures.json';
@@ -16,7 +17,7 @@ describe('preparePocketText', () => {
 
 const TOKENIZER = new URL('../../../exports/Pocket-TTS-ONNX-WebGPU/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(TOKENIZER))('pocketChunks', () => {
+describeUnless(!existsSync(TOKENIZER))('pocketChunks', () => {
   const tokenizer = UnigramTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8')));
   it.each(cases)('%s', (_, c) => {
     expect(splitPocketText(c.text, tokenizer)).toEqual(c.chunks);

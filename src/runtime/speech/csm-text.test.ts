@@ -3,7 +3,8 @@
 // tokenizer is missing.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 
 const TOKENIZER = new URL('../../../exports/CSM-1B-ONNX-WebGPU/tokenizer.json', import.meta.url);
@@ -15,7 +16,7 @@ const CASES: [string, number[]][] = [
   ],
 ];
 
-describe.skipIf(!existsSync(TOKENIZER))('CSM prompt', () => {
+describeUnless(!existsSync(TOKENIZER))('CSM prompt', () => {
   const tokenizer = BpeTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8')));
   it.each(CASES)('%s', (text, ids) => {
     const bos = tokenizer.specialTokenId('<|begin_of_text|>');

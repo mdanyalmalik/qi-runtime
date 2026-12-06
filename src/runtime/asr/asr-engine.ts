@@ -10,7 +10,7 @@ import { RuntimeError, type PipelineOptions } from '../contract';
 import type { ByteSource } from '../onnx/external-weights';
 import { createGraphSession } from '../onnx/onnx-adapter';
 import { getOrt } from '../onnx/ort-env';
-import { ASR_SAMPLE_RATE, parakeetFeatures, WHISPER_FRAMES, WHISPER_SAMPLES, whisperFeatures } from './features';
+import { ASR_SAMPLE_RATE, parakeetFeatures, speechWindows, WHISPER_FRAMES, WHISPER_SAMPLES, whisperFeatures } from './features';
 import { PieceDecoder } from './piece-decoder';
 import { parseQwen3Asr, qwen3AsrPrompt } from './qwen3-asr-text';
 import { fromHalf, toHalf } from '../image/schedulers';
@@ -132,11 +132,12 @@ export class AsrEngine {
     const timings = { featuresMs: 0, encodeMs: 0, decodeMs: 0, totalMs: 0, tokens: 0 };
     let text = '';
     let language = request.language && request.language !== 'auto' ? request.language : '';
-    // 30 s at a time (Whisper's window; the others' too): longer audio goes window by window.
+    // At most 30 s at a time (Whisper's window; the others' too): longer audio goes window by window.
     const kind = loaded.model.pipeline.kind;
     const run = kind === 'whisper' ? whisperWindow : kind === 'moonshine' ? moonshineWindow : kind === 'qwen3-asr' ? qwenWindow : parakeetWindow;
-    for (let at = 0; at < request.audio.length || at === 0; at += WHISPER_SAMPLES) {
-      const window = request.audio.subarray(at, at + WHISPER_SAMPLES);
+    // Windows end in pauses where the audio allows (speechWindows), so a word isn't split between two.
+    for (const [from, to] of speechWindows(request.audio, WHISPER_SAMPLES)) {
+      const window = request.audio.subarray(from, to);
       const piece = await run(loaded, window, language, timings, () => this.cancelRequested);
       if (!language) language = piece.language;
       if (piece.text) {

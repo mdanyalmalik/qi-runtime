@@ -17,6 +17,10 @@
       "types": "./dist/types/experimental.d.ts",
       "default": "./dist/experimental.js"
     },
+    "./vite": {
+      "types": "./tools/vite-plugin.d.mts",
+      "default": "./tools/vite-plugin.mjs"
+    },
     "./dist/*": "./dist/*",
     "./*.json": "./src/*.json",
     "./*": "./src/*.ts",
@@ -34,6 +38,8 @@
     "tools/patch-ort.mjs",
     "tools/postinstall.mjs",
     "tools/cli.mjs",
+    "tools/vite-plugin.mjs",
+    "tools/vite-plugin.d.mts",
     "docs",
     "examples",
     "LICENSE",

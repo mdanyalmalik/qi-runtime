@@ -176,6 +176,22 @@ function sameOptions(a: PipelineOptions, b: PipelineOptions): boolean {
 let activeGeneration: number | null = null;
 /** The engine serving the running task (Cancel goes to it). */
 let activeEngine: EngineName | null = null;
+/** Settles when the running task ends (see whenStopped). */
+let activeDone: Promise<void> = Promise.resolve();
+
+/** How long an unload or load waits for a cancelled request to wind down (it stops at the engine's next step). */
+const STOP_WAIT_MS = 10_000;
+
+/**
+ * Resolves once no task is running. A task already cancelled (state 'stopping') is waited for, up to STOP_WAIT_MS:
+ * an unload or load right after Cancel then works, instead of failing while the engine finishes its current step.
+ * A task still running (not cancelled) is an error: `busy` says what to do.
+ */
+async function whenStopped(busy: string): Promise<void> {
+  if (activeGeneration === null) return;
+  if (status.state === 'stopping') await Promise.race([activeDone, new Promise((r) => setTimeout(r, STOP_WAIT_MS))]);
+  if (activeGeneration !== null) throw new RuntimeError('busy', busy);
+}
 let lastProgressAt = 0;
 
 /** Reads the live status (avoids TypeScript keeping a narrowing across awaits). */
@@ -340,7 +356,7 @@ async function load(modelId: string, artifactId?: string, streamExperts?: { cach
   if (loading?.modelId === modelId && loading.artifactId === artifactId && loading.streamed === !!streamExperts && sameOptions(loading.options, options)) {
     return loading.promise;
   }
-  if (activeGeneration !== null) throw new RuntimeError('busy', 'Stop the current response before loading a model.');
+  await whenStopped('Stop the current response before loading a model.');
   if (loading) await cancelLoad();
 
   const abort = new AbortController();
@@ -843,6 +859,8 @@ async function runTask(requestId: number, task: string, request: unknown): Promi
   const ready = status;
   activeGeneration = requestId;
   activeEngine = handler.engine;
+  let done!: () => void;
+  activeDone = new Promise<void>((r) => (done = r));
   setStatus({ ...ready, state: 'generating' });
   try {
     return await (handler.run as (e: Engines, r: unknown, c: { requestId: number; progress(p: unknown, t?: Transferable[]): void }) => Promise<unknown>)(
@@ -859,6 +877,7 @@ async function runTask(requestId: number, task: string, request: unknown): Promi
   } finally {
     activeGeneration = null;
     activeEngine = null;
+    done();
     // Don't overwrite a failure (e.g. device lost) reported while generating.
     const state = currentStatus().state;
     if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
@@ -867,6 +886,7 @@ async function runTask(requestId: number, task: string, request: unknown): Promi
 
 async function handle(msg: WorkerRequest): Promise<void> {
   if (msg.kind === 'configure') return configure(msg.config);
+  if (msg.kind === 'ping') return post({ kind: 'pong' });
   await configured;
   switch (msg.kind) {
     case 'register-models':
@@ -898,7 +918,7 @@ async function handle(msg: WorkerRequest): Promise<void> {
       return;
     case 'unload':
       return respond(msg.requestId, async () => {
-        if (activeGeneration !== null) throw new RuntimeError('busy', 'Stop the current response before unloading.');
+        await whenStopped('Stop the current response before unloading.');
         await cancelLoad();
         await unloadAll();
         if (!status.needsRestart) setStatus({ state: 'idle', modelId: null });

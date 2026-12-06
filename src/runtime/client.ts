@@ -73,6 +73,13 @@ async function appUpdated(): Promise<boolean> {
  * be silent for a while.
  */
 const WATCHDOG_MS = (simulation()?.watchdogSeconds ?? 300) * 1000;
+/**
+ * A worker can also die without a word (closed, or killed with no error event). While requests are pending and it has
+ * been silent this long, it is pinged; if the ping goes unanswered for PING_TIMEOUT_MS more, it is treated as crashed.
+ * Loads are left to the watchdog above: building a model on the GPU is legitimately silent for a long time.
+ */
+const PING_AFTER_MS = 20_000;
+const PING_TIMEOUT_MS = 30_000;
 const BUSY_STATES = new Set(['checking', 'downloading', 'reading', 'verifying', 'loading', 'validating', 'generating', 'stopping']);
 /** A load's states: the screen is kept awake through them, and leaving the page during them is noticed. */
 const LOAD_STATES = new Set(['checking', 'waiting', 'downloading', 'verifying', 'reading', 'loading', 'validating']);
@@ -139,7 +146,7 @@ export class RuntimeClient {
     const leftovers = this.breadcrumbs.takeLeftovers();
     this.crashes = leftovers.filter(killedForMemory);
     this.worker = this.spawn();
-    setInterval(() => this.watchdog(), Math.min(15_000, WATCHDOG_MS / 2));
+    setInterval(() => this.watchdog(), Math.min(5_000, WATCHDOG_MS / 2));
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => this.onVisibility());
     // Registered early, so a download started in the background on an earlier visit can report back.
     if (backgroundDownloadsSupported()) void backgroundRegistration();
@@ -202,10 +209,28 @@ export class RuntimeClient {
   private watchdog(): void {
     const busy = this.pending.size > 0 && BUSY_STATES.has(this.status.state);
     const limit = this.silenceLimit();
-    if (busy && Date.now() - this.lastHeard > limit) {
+    const silent = Date.now() - this.lastHeard;
+    if (busy && silent > limit) {
       this.crashed(`The model stopped responding (nothing for ${Math.round(limit / 1000)} s), so it was stopped.`);
+      return;
+    }
+    if (this.pending.size === 0 || this.dead || LOAD_STATES.has(this.status.state)) {
+      this.pingSentAt = null;
+      return;
+    }
+    if (this.pingSentAt !== null && this.pingSentAt > this.lastHeard && Date.now() - this.pingSentAt > PING_TIMEOUT_MS) {
+      this.silentDeath = true;
+      this.crashed('The runtime stopped answering (its worker went away without an error), so it was restarted.');
+    } else if (silent > PING_AFTER_MS && (this.pingSentAt === null || this.pingSentAt < this.lastHeard)) {
+      this.pingSentAt = Date.now();
+      this.worker.postMessage({ kind: 'ping' } satisfies WorkerRequest);
     }
   }
+
+  /** When the last unanswered liveness ping was sent (see PING_AFTER_MS). */
+  private pingSentAt: number | null = null;
+  /** The last crash was a worker that went silent (not an error it reported): a load caught by it is retried once. */
+  private silentDeath = false;
 
   /**
    * How long the worker may stay silent. Building a model on the GPU sends nothing until it's done, and takes
@@ -287,8 +312,16 @@ export class RuntimeClient {
       if (!options.artifact && !alreadyLoaded) await this.downloadAheadInBackground(modelId);
       // The runtime's own files failing to download (a flaky connection) is retried once, in a fresh
       // worker: ONNX Runtime won't start again in the worker where it failed.
+      this.silentDeath = false;
       return attempt()
         .catch((err: unknown) => {
+          // A worker that had died silently (found by the liveness ping): the load never reached a live worker, so it
+          // runs again in a fresh one.
+          if (err instanceof RuntimeError && err.code === 'runtime-crashed' && this.silentDeath) {
+            this.silentDeath = false;
+            this.restart();
+            return attempt();
+          }
           if (!(err instanceof RuntimeError && err.code === 'runtime-files-unavailable')) throw err;
           this.restart();
           return attempt();
@@ -627,6 +660,8 @@ export class RuntimeClient {
         return;
       case 'storage':
         this.setStorage(event.report);
+        return;
+      case 'pong':
         return;
       case 'task-progress':
         this.pending.get(event.requestId)?.onTaskProgress?.(event.progress);

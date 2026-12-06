@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { UnigramTokenizer } from '../../tokenizer/unigram-tokenizer';
 import { normalizeEnglish, phononChunks, prepareTextPrompt } from './phonon-text';
 import fixtures from './phonon-text.fixtures.json';
@@ -34,7 +35,7 @@ describe('prepareTextPrompt', () => {
   });
 });
 
-describe.skipIf(!existsSync(TOKENIZER))('phononChunks', () => {
+describeUnless(!existsSync(TOKENIZER))('phononChunks', () => {
   const tokenizer = UnigramTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8')));
 
   it.each(cases)('chunks %s', (_, c) => {

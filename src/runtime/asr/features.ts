@@ -7,6 +7,34 @@ export const ASR_SAMPLE_RATE = 16000;
 /** Whisper's window: 30 s of audio, 3000 frames of 10 ms. */
 export const WHISPER_SAMPLES = 480000;
 export const WHISPER_FRAMES = 3000;
+
+/**
+ * Where to cut audio longer than one window (`max` samples) so that cuts fall in pauses, not in words: each window
+ * ends at the quietest 20 ms stretch of its last `search` samples (a hard cut at `max` would split the word
+ * there). Returns [start, end) sample ranges covering the audio in order.
+ */
+export function speechWindows(audio: Float32Array, max: number = WHISPER_SAMPLES, search: number = 5 * ASR_SAMPLE_RATE): [number, number][] {
+  const frame = Math.round(0.02 * ASR_SAMPLE_RATE);
+  const out: [number, number][] = [];
+  let start = 0;
+  while (audio.length - start > max) {
+    let best = start + max;
+    let quietest = Infinity;
+    for (let end = start + max; end - frame >= start + max - search; end -= frame) {
+      let energy = 0;
+      for (let i = end - frame; i < end; i++) energy += audio[i]! * audio[i]!;
+      // Later cuts win ties: windows stay as long as they can.
+      if (energy < quietest) {
+        quietest = energy;
+        best = end;
+      }
+    }
+    out.push([start, best]);
+    start = best;
+  }
+  out.push([start, audio.length]);
+  return out;
+}
 const N_FFT = 400;
 const HOP = 160;
 

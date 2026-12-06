@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import { CharBpeTokenizer } from './char-bpe';
 import { encodeWithTags, prepareLanguage, puncNorm } from './chatterbox-text';
@@ -19,7 +20,7 @@ describe('puncNorm', () => {
 
 const TURBO = new URL('../../../tools/export/.cache/tts-small/chatterbox-turbo/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(TURBO))('encodeWithTags (Turbo)', () => {
+describeUnless(!existsSync(TURBO))('encodeWithTags (Turbo)', () => {
   const json = JSON.parse(readFileSync(TURBO, 'utf8')) as { added_tokens: { content: string }[] };
   const tokenizer = BpeTokenizer.fromJSON(json);
   const tags = json.added_tokens.map((t) => t.content).filter((t) => t.startsWith('['));
@@ -32,7 +33,7 @@ describe.skipIf(!existsSync(TURBO))('encodeWithTags (Turbo)', () => {
 
 const ORIGINAL = new URL('../../../tools/export/.cache/tts-small/chatterbox/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(ORIGINAL))('CharBpeTokenizer (original Chatterbox)', () => {
+describeUnless(!existsSync(ORIGINAL))('CharBpeTokenizer (original Chatterbox)', () => {
   const tokenizer = new CharBpeTokenizer(JSON.parse(readFileSync(ORIGINAL, 'utf8')));
   it.each(fixtures.original.map((c) => [JSON.stringify(c.text).slice(0, 40), c] as const))('%s', (_, c) => {
     // The template around the text: [EXAGGERATION] [START] … [STOP] [START_SPEECH] [START_SPEECH].
@@ -42,7 +43,7 @@ describe.skipIf(!existsSync(ORIGINAL))('CharBpeTokenizer (original Chatterbox)',
 
 const MULTILINGUAL = new URL('../../../tools/export/.cache/tts-small/chatterbox-multilingual/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(MULTILINGUAL))('CharBpeTokenizer (Chatterbox Multilingual)', () => {
+describeUnless(!existsSync(MULTILINGUAL))('CharBpeTokenizer (Chatterbox Multilingual)', () => {
   const tokenizer = new CharBpeTokenizer(JSON.parse(readFileSync(MULTILINGUAL, 'utf8')));
   it.each(fixtures.multilingual.map((c) => [c.language, c] as const))('%s', (_, c) => {
     expect([6563, 255, ...tokenizer.encode(prepareLanguage(c.text, c.language)), 0, 6561, 6561]).toEqual(c.ids);

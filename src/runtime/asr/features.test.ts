@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import fixture from './__fixtures__/whisper-features.json';
 import parakeet from './__fixtures__/parakeet-features.json';
-import { fft, parakeetFeatures, resample, WHISPER_FRAMES, whisperFeatures } from './features';
+import { fft, parakeetFeatures, resample, WHISPER_FRAMES, whisperFeatures, speechWindows } from './features';
 
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 const audio = Float32Array.from(new Int16Array(fromB64(fixture.audio_int16)), (v) => v / 32767);
@@ -73,4 +73,41 @@ describe.skipIf(!existsSync(TOKENIZER))('Whisper tokenizer decode (vs transforme
       expect(tokenizer!.decode(ids, { skipSpecialTokens: true })).toBe(text);
     });
   }
+});
+
+describe('speechWindows', () => {
+  const rate = 16000;
+  const tone = (seconds: number, quietFrom = -1, quietTo = -1) => {
+    const a = new Float32Array(Math.round(seconds * rate));
+    for (let i = 0; i < a.length; i++) {
+      const t = i / rate;
+      a[i] = t >= quietFrom && t < quietTo ? 0 : 0.5 * Math.sin(2 * Math.PI * 220 * t);
+    }
+    return a;
+  };
+
+  it('keeps audio up to one window whole', () => {
+    expect(speechWindows(tone(12))).toEqual([[0, 12 * rate]]);
+    expect(speechWindows(new Float32Array(0))).toEqual([[0, 0]]);
+  });
+
+  it('cuts long audio in a pause near the end of the window', () => {
+    const w = speechWindows(tone(50, 27, 27.4));
+    expect(w).toHaveLength(2);
+    const cut = w[0]![1] / rate;
+    expect(cut).toBeGreaterThan(27);
+    expect(cut).toBeLessThanOrEqual(27.4);
+    expect(w[1]).toEqual([w[0]![1], 50 * rate]);
+  });
+
+  it('never makes a window longer than the maximum, and covers the audio in order', () => {
+    const audio = tone(95);
+    const w = speechWindows(audio);
+    expect(w[0]![0]).toBe(0);
+    expect(w.at(-1)![1]).toBe(audio.length);
+    for (let i = 0; i < w.length; i++) {
+      expect(w[i]![1] - w[i]![0]).toBeLessThanOrEqual(30 * rate);
+      if (i > 0) expect(w[i]![0]).toBe(w[i - 1]![1]);
+    }
+  });
 });

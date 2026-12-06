@@ -68,6 +68,20 @@ try {
   await step('other tasks', () => ev('smoke.extraTasks()'), (v) => v.every((t) => t.ok) || JSON.stringify(v));
   await step('cancel', () => ev('smoke.cancel()'), (v) => (v.stopMs <= 3000 && v.stateAfter === 'ready') || `stopped after ${v.stopMs} ms, state ${v.stateAfter}`);
   await step('run after cancel', () => ev('smoke.run()'), (v) => v.ok || v.detail);
+  await step('cancel then unload at once', () => ev('smoke.cancelThenUnload()'), (v) => v === 'idle' || v);
+  await step('load again', () => ev('smoke.load()'), (v) => v.processor !== undefined || 'no result');
+  await step('silent worker death (closed, no error)', async () => {
+    await chrome.evaluate('smoke.startLong()');
+    await new Promise((r) => setTimeout(r, 400));
+    const t = Date.now();
+    await chrome.evaluateInWorkers('self.close()');
+    const outcome = await chrome.evaluate('window.silentOutcome', { timeoutMs: 120_000 });
+    return { outcome, detectedAfterMs: Date.now() - t };
+  }, (v) => v.outcome !== 'resolved' || 'the request finished before the worker closed (nothing tested)');
+  // The engine may report the closed worker's failure itself (then the worker is silent from here on), or the liveness
+  // ping finds it; either way the next load must work.
+  await step('load after silent death', () => ev('smoke.load()'), (v) => v.processor !== undefined || 'no result');
+  await step('run after silent death', () => ev('smoke.run()'), (v) => v.ok || v.detail);
   await step('unload', () => ev('smoke.unload()'), (v) => v === 'idle' || `state ${v}`);
   await chrome.close();
   mirror.reset();

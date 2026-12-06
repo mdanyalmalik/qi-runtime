@@ -37,3 +37,21 @@
    handles this (the client sends registrations before the store starts); noted as evidence for the design.
 8. **Checker limitation (eval, not runtime)**: T2 check 2 only recognises file sizes named `sizeBytes`; a spec
    shaped differently (T2-TJS-1 used `size`) can't be exercised. Scored N/A for Transformers.js per RUNNING.md.
+
+## Status after the runs (fixed on branch extensibility, after all 14 runs)
+
+1. Fixed: `unload()`/`load()` wait up to 10 s for a cancelled request to stop (worker `whenStopped`). Smoke step
+   "cancel then unload at once"; run T1-M-docs-1's own app, unchanged, now passes check 3 (6/6) on the fixed runtime.
+2. Fixed: with requests pending, the client pings a worker silent for 20 s and treats 30 s more of silence as a
+   crash (51 s instead of 300 s); a load caught by such a crash runs again once in a fresh worker. Smoke step
+   "silent worker death" (whisper-tiny, smollm2-360m, kitten-tts-nano).
+3. Fixed: tools/build.mjs uses its own repository's onnxruntime-web wherever it's run from.
+4. Fixed: long audio is cut at the quietest 20 ms in the last 5 s of each 30 s window (speechWindows, unit-tested).
+   Whisper Tiny on the 47 s clip: WER 0.0874 → 0.0777 (one clip).
+5. Fixed: `qi-runtime/vite` plugin (the website now uses it), `qi-runtime setup-ort` for source consumers, a Setups
+   table in the README (no bundler / bundler with the package / Vite with the source). The package itself has no
+   install scripts (`prepare` only runs in the repository).
+6. Fixed: data-dependent reference tests skip their suite without running its body (test-support/describe-unless.ts);
+   with no local data the suite passes (667 run, the rest skipped).
+7. Design evidence, nothing to fix.
+8. Left as is: the checks are frozen; documented in SUMMARY.md.

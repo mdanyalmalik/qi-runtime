@@ -3,14 +3,15 @@
 // missing.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import { voxcpmIds, voxcpmSplits } from './voxcpm-text';
 import fixtures from './voxcpm-text.fixtures.json';
 
 const TOKENIZER = new URL('../../../exports/VoxCPM2-ONNX-WebGPU/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(TOKENIZER))('voxcpmIds', () => {
+describeUnless(!existsSync(TOKENIZER))('voxcpmIds', () => {
   const json = JSON.parse(readFileSync(TOKENIZER, 'utf8'));
   const tokenizer = BpeTokenizer.fromJSON(json);
   const splits = voxcpmSplits(json);

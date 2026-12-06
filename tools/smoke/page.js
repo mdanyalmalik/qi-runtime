@@ -93,6 +93,24 @@ window.smoke = {
     const two = await client.run('chat.count-tokens', { turns: [...turns, { role: 'assistant', content: 'Hi!' }, ...turns] }).result;
     return [{ task: 'chat.count-tokens', ok: one.tokens > 2 && two.tokens > one.tokens, value: [one.tokens, two.tokens] }];
   },
+  /** Cancels the long request and unloads straight away: the unload must wait for the request to stop, not fail. */
+  async cancelThenUnload() {
+    const model = findAnyModel(config.modelId);
+    const req = await requests(model.task, model.spec);
+    const handle = client.run(req.name, req.long, () => {});
+    handle.result.catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+    handle.cancel();
+    return client.unload().then(() => client.getStatus().state, (e) => `unload failed: ${e.code} ${e.message}`);
+  },
+  /** Starts the long request; the caller then closes the worker without an error (silent death). */
+  startLong() {
+    const model = findAnyModel(config.modelId);
+    window.silentOutcome = requests(model.task, model.spec).then((req) =>
+      client.run(req.name, req.long, () => {}).result.then(() => 'resolved', (e) => (e instanceof RuntimeError ? e.code : String(e))),
+    );
+    return true;
+  },
   unload: () => client.unload().then(() => client.getStatus().state),
   deleteModel: () => client.deleteModel(config.modelId).then(() => client.getStorage().models[config.modelId] ?? null),
 };

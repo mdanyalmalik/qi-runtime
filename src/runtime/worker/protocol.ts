@@ -92,6 +92,8 @@ export type WorkerRequest =
   /** A task of tasks.ts for the loaded model; its progress arrives as `task-progress` events. */
   | { kind: 'run'; requestId: number; task: string; request: unknown }
   | { kind: 'cancel'; targetRequestId: number }
+  /** Liveness check: the worker answers `pong` at once (see RuntimeClient's watchdog). */
+  | { kind: 'ping' }
   | { kind: 'cancel-load' }
   | { kind: 'reset' }
   | { kind: 'unload'; requestId: number }
@@ -138,6 +140,7 @@ export type WorkerEvent =
   | { kind: 'storage'; report: StorageReport }
   /** Progress of a 'run' request (its task's progress type in tasks.ts). */
   | { kind: 'task-progress'; requestId: number; progress: unknown }
+  | { kind: 'pong' }
   | { kind: 'device-test-progress'; requestId: number; step: DeviceTestStep; sofar: DeviceTestSoFar }
   /** The memory check holds `heldBytes` and is about to hold `nextBytes`. */
   | { kind: 'memory-check-progress'; requestId: number; heldBytes: number; nextBytes: number }

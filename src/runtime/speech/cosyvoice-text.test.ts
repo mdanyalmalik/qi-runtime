@@ -4,13 +4,14 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import { cardinal, normalizeEnglish, splitParagraph } from './cosyvoice-text';
 import fixtures from './cosyvoice-text.fixtures.json';
 
 const TOKENIZER = new URL('../../../exports/tts-int4-small/cosyvoice3/tokenizer/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(TOKENIZER))('CosyVoice text', () => {
+describeUnless(!existsSync(TOKENIZER))('CosyVoice text', () => {
   const tokenizer = BpeTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8')));
   const count = (t: string) => tokenizer.encode(t).length;
   it.each(fixtures.map((c) => [JSON.stringify(c.text).slice(0, 50), c] as const))('%s', (_, c) => {

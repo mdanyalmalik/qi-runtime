@@ -2,7 +2,8 @@
 // tokenizer files in the reference cache; skipped if they're missing.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
+import { describeUnless } from '../test-support/describe-unless';
 import { ClipTokenizer } from './clip-tokenizer';
 import fixtures from './__fixtures__/clip-sd-turbo-tokenizer.json';
 
@@ -11,7 +12,7 @@ const dir = new URL(
   import.meta.url,
 );
 
-describe.skipIf(!existsSync(new URL('vocab.json', dir)))('CLIP tokenizer (SD Turbo) vs reference', () => {
+describeUnless(!existsSync(new URL('vocab.json', dir)))('CLIP tokenizer (SD Turbo) vs reference', () => {
   const tokenizer = new ClipTokenizer(
     JSON.parse(readFileSync(new URL('vocab.json', dir), 'utf8')) as Record<string, number>,
     readFileSync(new URL('merges.txt', dir), 'utf8'),

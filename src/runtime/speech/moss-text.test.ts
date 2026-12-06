@@ -5,6 +5,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import { normalizeTtsText, sentencePieceText, splitText } from './moss-text';
 import fixtures from './moss-text.fixtures.json';
@@ -19,7 +20,7 @@ describe('normalizeTtsText', () => {
 
 const TOKENIZER = new URL('../../../tools/export/.cache/tts-small/moss-tokenizer/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(TOKENIZER))('splitText', () => {
+describeUnless(!existsSync(TOKENIZER))('splitText', () => {
   const tokenizer = BpeTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8')));
   const count = (text: string) => tokenizer.encode(sentencePieceText(text)).length;
   it.each(fixtures.chunks.map((c) => [JSON.stringify(c.text).slice(0, 40), c] as const))('%s', (_, c) => {

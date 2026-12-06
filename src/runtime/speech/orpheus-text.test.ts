@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { describeUnless } from '../../test-support/describe-unless';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import mayaFixtures from './maya1-text.fixtures.json';
 import { ORPHEUS_AUDIO_BASE, mayaPrompt, mayaTags, orpheusPrompt, orpheusSnacCodes } from './orpheus-text';
@@ -11,7 +12,7 @@ import fixtures from './orpheus-text.fixtures.json';
 
 const TOKENIZER = new URL('../../../exports/Orpheus-3B-ONNX-WebGPU/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(TOKENIZER))('orpheusPrompt', () => {
+describeUnless(!existsSync(TOKENIZER))('orpheusPrompt', () => {
   const tokenizer = BpeTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8')));
   it.each(fixtures.cases.map((c) => [`${c.voice}: ${c.text.slice(0, 40)}`, c] as const))('%s', (_, c) => {
     expect(orpheusPrompt(tokenizer, c.voice, c.text)).toEqual(c.ids);
@@ -20,7 +21,7 @@ describe.skipIf(!existsSync(TOKENIZER))('orpheusPrompt', () => {
 
 const MAYA_TOKENIZER = new URL('../../../exports/Maya1-ONNX-WebGPU/tokenizer.json', import.meta.url);
 
-describe.skipIf(!existsSync(MAYA_TOKENIZER))('mayaPrompt', () => {
+describeUnless(!existsSync(MAYA_TOKENIZER))('mayaPrompt', () => {
   const json = JSON.parse(readFileSync(MAYA_TOKENIZER, 'utf8'));
   const tokenizer = BpeTokenizer.fromJSON(json);
   const tags = mayaTags(json);

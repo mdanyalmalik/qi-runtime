@@ -46,6 +46,16 @@ With a bundler, `import { RuntimeClient } from 'qi-runtime'` works too. The clie
 `new URL('./runtime.worker.js', import.meta.url)`; if your bundler moves the client away from it, serve the copied
 files and pass `new RuntimeClient({ workerUrl: '/qi-runtime/runtime.worker.js' })`.
 
+### Setups
+
+| Your app | What to do |
+|---|---|
+| No bundler (a static site, an extension) | `npx qi-runtime copy-assets <served folder>/qi-runtime`; import `./qi-runtime/index.js`. Re-run after upgrading. |
+| Vite, webpack 5, esbuild, Rollup with the package | `import … from 'qi-runtime'`. They copy `runtime.worker.js` and `ort/` as assets through `new URL(…, import.meta.url)`; if yours doesn't (or Vite pre-bundles the package: add `optimizeDeps: { exclude: ['qi-runtime'] }`), copy the assets as above and pass `workerUrl`. |
+| Vite with the TypeScript source (developing the runtime alongside, as the website does) | `plugins: [qiRuntime()]` from `qi-runtime/vite`, `onnxruntime-web@1.30.0` installed, and `"postinstall": "qi-runtime setup-ort"` (patches it and installs the runtime's ONNX Runtime build: needs GitHub once, then cached). |
+
+The package needs no install scripts and no network beyond the models themselves.
+
 Every model kind has a method on the client, and all of them are one call underneath, `run(task, request, onProgress)`:
 
 | Model | Load | Request |
@@ -126,9 +136,9 @@ works. [AGENTS.md](AGENTS.md) is the short version for coding agents.
 ## Using the source
 
 The TypeScript source is importable by path (`qi-runtime/runtime/client`, …) through Vite. It's what the website
-uses, so changes in both repositories can be developed together. Install `onnxruntime-web` 1.30.0 next to it and run
-`node node_modules/qi-runtime/tools/patch-ort.mjs && node node_modules/qi-runtime/tools/ort/install.mjs` from your
-postinstall; in Vite, exclude `qi-runtime` from `optimizeDeps` and dedupe `onnxruntime-web`. Upgrading from the
+uses, so changes in both repositories can be developed together. Install `onnxruntime-web` 1.30.0 next to it, run
+`qi-runtime setup-ort` from your postinstall, and add `qiRuntime()` from `qi-runtime/vite` to your Vite plugins (see
+Setups). Upgrading from the
 path-only API: [docs/migration.md](docs/migration.md).
 
 ## Development

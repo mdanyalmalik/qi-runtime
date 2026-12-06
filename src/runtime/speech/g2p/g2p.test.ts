@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { describeUnless } from '../../../test-support/describe-unless';
 import { EnglishG2P, INFLECT_SYMBOLS, KITTEN_SYMBOLS, loadLexicon, parseLexicon, wordToIpa } from './index';
 
 const LEXICON = new URL('../../../../exports/speech/g2p/en-us-lexicon.txt.gz', import.meta.url);
@@ -15,7 +16,7 @@ describe('parseLexicon', () => {
   });
 });
 
-describe('EnglishG2P', () => {
+describeUnless(!existsSync(LEXICON))('EnglishG2P', () => {
   let g: EnglishG2P;
   beforeAll(async () => {
     g = new EnglishG2P(await loadLexicon(readFileSync(LEXICON)));

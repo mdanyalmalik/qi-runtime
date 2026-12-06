@@ -25,7 +25,8 @@ import { findOrt } from './ort/find-ort.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
-const ort = findOrt();
+// This repository's own onnxruntime-web (installed and patched by its npm install), wherever the build is run from.
+const ort = findOrt(root);
 const release = JSON.parse(readFileSync(join(root, 'tools/ort/release.json'), 'utf8'));
 const ortVersion = JSON.parse(readFileSync(join(ort, 'package.json'), 'utf8')).version;
 if (ortVersion !== release.onnxruntimeWeb) throw new Error(`onnxruntime-web ${ortVersion} is installed; release ${release.tag} is built from ${release.onnxruntimeWeb}`);

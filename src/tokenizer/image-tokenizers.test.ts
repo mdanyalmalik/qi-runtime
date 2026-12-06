@@ -3,7 +3,8 @@
 // reference cache (tools/reference/.cache); skipped if they're missing.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
+import { describeUnless } from '../test-support/describe-unless';
 import { flux2PromptIds, janusPromptIds, zImagePromptIds } from '../runtime/image/prompts';
 import { BpeTokenizer } from './bpe-tokenizer';
 import { ClipTokenizer } from './clip-tokenizer';
@@ -22,7 +23,7 @@ const T5 = cache(
 );
 const json = (url: URL): unknown => JSON.parse(readFileSync(url, 'utf8'));
 
-describe.skipIf(!existsSync(new URL('vocab.json', SD15)))('CLIP, SD 1.5 (pads with <|endoftext|>)', () => {
+describeUnless(!existsSync(new URL('vocab.json', SD15)))('CLIP, SD 1.5 (pads with <|endoftext|>)', () => {
   const t = new ClipTokenizer(
     json(new URL('vocab.json', SD15)) as Record<string, number>,
     readFileSync(new URL('merges.txt', SD15), 'utf8'),
@@ -31,7 +32,7 @@ describe.skipIf(!existsSync(new URL('vocab.json', SD15)))('CLIP, SD 1.5 (pads wi
   it.each(fixtures.sd15.map((c) => [c.text.slice(0, 40), c] as const))('encodes %s', (_, c) => expect(t.encode(c.text)).toEqual(c.ids));
 });
 
-describe.skipIf(!existsSync(new URL('tokenizer/tokenizer.json', SDXL)))('CLIP, SDXL’s two tokenizers (from tokenizer.json)', () => {
+describeUnless(!existsSync(new URL('tokenizer/tokenizer.json', SDXL)))('CLIP, SDXL’s two tokenizers (from tokenizer.json)', () => {
   const one = ClipTokenizer.fromJSON(json(new URL('tokenizer/tokenizer.json', SDXL)), '<|endoftext|>');
   const two = ClipTokenizer.fromJSON(json(new URL('tokenizer_2/tokenizer.json', SDXL)), '!');
   it.each(fixtures.sdxl1.map((c) => [c.text.slice(0, 40), c] as const))('first encodes %s', (_, c) =>
@@ -42,28 +43,28 @@ describe.skipIf(!existsSync(new URL('tokenizer/tokenizer.json', SDXL)))('CLIP, S
   );
 });
 
-describe.skipIf(!existsSync(JANUS))('Janus prompt', () => {
+describeUnless(!existsSync(JANUS))('Janus prompt', () => {
   const t = BpeTokenizer.fromJSON(json(JANUS));
   it.each(fixtures.janus.map((c) => [c.prompt.slice(0, 40), c] as const))('reads %s', (_, c) =>
     expect(janusPromptIds(t, c.prompt)).toEqual(c.ids),
   );
 });
 
-describe.skipIf(!existsSync(JANUS_7B))('Janus Pro 7B prompt (its own tokenizer, different ids)', () => {
+describeUnless(!existsSync(JANUS_7B))('Janus Pro 7B prompt (its own tokenizer, different ids)', () => {
   const t = BpeTokenizer.fromJSON(json(JANUS_7B));
   it.each(fixtures.janus7b.map((c) => [c.prompt.slice(0, 40), c] as const))('reads %s', (_, c) =>
     expect(janusPromptIds(t, c.prompt)).toEqual(c.ids),
   );
 });
 
-describe.skipIf(!existsSync(ZIMAGE))('Z-Image prompt (Qwen3 chat format)', () => {
+describeUnless(!existsSync(ZIMAGE))('Z-Image prompt (Qwen3 chat format)', () => {
   const t = BpeTokenizer.fromJSON(json(ZIMAGE));
   it.each(fixtures.zimage.map((c) => [c.prompt.slice(0, 40), c] as const))('reads %s', (_, c) =>
     expect(zImagePromptIds(t, c.prompt)).toEqual(c.ids),
   );
 });
 
-describe.skipIf(!existsSync(FLUX2))('FLUX.2 klein prompt (Qwen3 chat format, thinking off, padded to 512)', () => {
+describeUnless(!existsSync(FLUX2))('FLUX.2 klein prompt (Qwen3 chat format, thinking off, padded to 512)', () => {
   const t = BpeTokenizer.fromJSON(json(FLUX2));
   it.each(fixtures.flux2.map((c) => [c.prompt.slice(0, 40), c] as const))('reads %s', (_, c) => {
     const { ids, mask } = flux2PromptIds(t, c.prompt);
@@ -72,7 +73,7 @@ describe.skipIf(!existsSync(FLUX2))('FLUX.2 klein prompt (Qwen3 chat format, thi
   });
 });
 
-describe.skipIf(!existsSync(T5))('T5 (SD 3.5’s third text encoder): Unigram with SentencePiece’s normalization', () => {
+describeUnless(!existsSync(T5))('T5 (SD 3.5’s third text encoder): Unigram with SentencePiece’s normalization', () => {
   const t = UnigramTokenizer.fromJSON(json(T5));
   const end = t.specialTokenId('</s>');
   it.each(fixtures.t5.map((c) => [JSON.stringify(c.text.slice(0, 40)), c] as const))('encodes %s', (_, c) =>
