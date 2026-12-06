@@ -7,6 +7,12 @@ model in a worker, and recovers when the GPU or the worker fails. It's the runti
 
 It ships its own build of ONNX Runtime Web (1.30 with faster WebGPU kernels, below), so a page needs nothing else.
 
+It's built to be extended by you or your coding agent. A new model of an architecture the runtime already runs is a
+spec your app registers, with no runtime code. A new kind of request is one entry in a task table plus the engine
+method. Every change has a recipe and a browser check. In a side-by-side test, coding agents doing the same tasks
+used about 30% fewer tokens on this version than on the one before it, even when both versions came with equally
+detailed instructions ([below](#built-for-extension-measured)).
+
 ## Install
 
 The package isn't on the npm registry yet. Build a tarball from this repository and install it:
@@ -132,6 +138,40 @@ WebAssembly in the extension's content security policy (`'wasm-unsafe-eval'`).
 [docs/recipes/](docs/recipes/README.md) says which change a new model needs (configuration, a new task on an
 existing engine, a new pipeline, a new export, or new GPU kernels), where each goes, and the checks that prove it
 works. [AGENTS.md](AGENTS.md) is the short version for coding agents.
+
+### Built for extension, measured
+
+We gave fresh coding agents (Claude Haiku) the same three tasks on this version and on the version before the
+extensibility work (tag `baseline-extensibility`), each in a clean checkout, judged by hidden acceptance checks:
+
+- **T1:** a page that transcribes WAV files with a built-in model (application only);
+- **T2:** chat with a model that isn't built in but whose architecture the runtime runs;
+- **T3:** add batched speech generation to the library itself.
+
+Each version was tried twice per task: once with only its own documentation, and once with a guide written for the
+test, of the same structure and depth for both versions. Equal guides separate what the code changes bought from
+what the documentation bought.
+
+| Instructions | Before | Now | Change |
+|---|---|---|---|
+| Each version's own docs | 509k tokens | 367k tokens | −28% |
+| Equal guides for both | 490k tokens | 343k tokens | −30% |
+
+Tokens are summed over T1–T3. Every run passed its acceptance checks except one (T1 with this version's docs: the
+app's cancel returned before the library had stopped, a trap the earlier version had too, since fixed). What the
+agents had to change in the runtime:
+
+| Task | Before | Now |
+|---|---|---|
+| T1 existing model | nothing (application only) | nothing (application only) |
+| T2 new model, known architecture | added run-time registration across 5–6 layers (135–198 lines) | nothing: a spec drafted by `tools/scaffold/model-spec.mjs`, registered by the app |
+| T3 new capability | client, protocol, worker dispatcher and engine | task table and engine (plus tests), as the recipe says |
+
+The results were identical before and after: same accuracy, same speed.
+
+Caveats: one run per cell, so these are observations, not statistics; the agents were Claude Haiku. On T3 the
+modified version's docs happened to name a batch task in an example, which may have helped. Full records, the frozen
+spec and the checks are in [eval/](eval/results/SUMMARY.md).
 
 ## Using the source
 
