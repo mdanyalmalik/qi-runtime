@@ -13,6 +13,8 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.wav': 'audio/wav',
   '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
   '.map': 'application/json',
 };
 
