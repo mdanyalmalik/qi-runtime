@@ -34,7 +34,7 @@ const site = mkdtempSync(join(tmpdir(), 'qi-smoke-site-'));
 cpSync(join(root, 'dist'), join(site, 'qi'), { recursive: true, filter: (p) => !p.includes('/types') });
 cpSync(join(root, 'tools/smoke/page.html'), join(site, 'index.html'));
 cpSync(join(root, 'tools/smoke/page.js'), join(site, 'page.js'));
-cpSync(join(root, 'eval/fixtures'), join(site, 'fixtures'), { recursive: true });
+cpSync(join(root, 'tools/smoke/fixtures'), join(site, 'fixtures'), { recursive: true });
 writeFileSync(join(site, 'smoke-config.json'), JSON.stringify({ modelId, spec }));
 
 const profile = mkdtempSync(join(tmpdir(), 'qi-bench-smoke-'));

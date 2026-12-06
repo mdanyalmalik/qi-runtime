@@ -15,10 +15,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = resolve(here, '../..'); // tools/browser → the repository
-const caches = [join(runtimeRoot, 'tools/reference/.cache'), join(runtimeRoot, 'eval/.cache/hf')];
+/** Where files are looked for; the last is also where fetched files are kept. */
+const DEFAULT_CACHES = [join(runtimeRoot, 'tools/reference/.cache'), join(runtimeRoot, 'eval/.cache/hf')];
+let caches = DEFAULT_CACHES;
 
 function certificate() {
-  const dir = join(runtimeRoot, 'eval/.cache/cert');
+  const dir = join(caches.at(-1), '..', 'cert');
   const cert = join(dir, 'cert.pem');
   const key = join(dir, 'key.pem');
   if (!existsSync(cert)) {
@@ -29,7 +31,8 @@ function certificate() {
 }
 
 /** Starts the mirror; resolves to { port, served: Map<path, bytes>, reset(), close() }. */
-export async function startHfMirror({ port = 0, log = false } = {}) {
+export async function startHfMirror({ port = 0, log = false, cacheDirs } = {}) {
+  if (cacheDirs) caches = cacheDirs;
   const served = new Map();
   const server = createServer(certificate(), async (req, res) => {
     const url = new URL(req.url, 'https://huggingface.co');

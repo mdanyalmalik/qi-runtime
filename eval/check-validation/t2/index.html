@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>T2 check validation</title>
+<script type="module">
+import { RuntimeClient } from './qi/index.js';
+const base = await (await fetch('./spec.json')).json();
+let registered = base;
+let client = new RuntimeClient({ models: [base] });
+let current = null;
+window.evalApi = {
+  spec: () => structuredClone(base),
+  async register(spec) {
+    client.registerModels([spec]); // throws a ModelSpecError naming the field
+    registered = spec;
+  },
+  load: () => client.load(registered.spec.id).then(() => undefined),
+  async chat(turns, { maxNewTokens }) {
+    current = client.generate({ turns, options: { maxNewTokens, temperature: 0, topP: 1, repetitionPenalty: 1, repetitionWindow: 0, contextTokens: 4096 } }, () => {});
+    try { return (await current.result).text; } finally { current = null; }
+  },
+  cancel: async () => current?.cancel(),
+  unload: () => client.unload().then(() => undefined),
+};
+</script>

@@ -1,0 +1,71 @@
+{
+ "task": "chat",
+ "spec": {
+  "id": "qwen2.5-0.5b-instruct-onnx-community",
+  "name": "Qwen2.5 0.5B Instruct (onnx-community)",
+  "publisher": "Alibaba Qwen",
+  "parameters": "0.5B",
+  "license": "Apache-2.0",
+  "task": "chat",
+  "source": {
+   "host": "huggingface",
+   "repo": "onnx-community/Qwen2.5-0.5B-Instruct",
+   "revision": "22942cb7d7ba4cc81bb4673549ca4d4614469b5e"
+  },
+  "architecture": {
+   "family": "qwen2",
+   "parameterCount": 494000000,
+   "layers": 24,
+   "hiddenSize": 896,
+   "kvHeads": 2,
+   "headDim": 64,
+   "vocabSize": 151936,
+   "maxContextTokens": 32768
+  },
+  "tokenizer": {
+   "path": "tokenizer.json",
+   "sizeBytes": 7031673,
+   "sha256": "a8506e7111b80c6d8635951a02eab0f4e1a8e4e5772da83846579e97b16f61bf"
+  },
+  "promptFormat": {
+   "kind": "chatml",
+   "defaultSystemPrompt": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
+   "stopTokens": [
+    "<|im_end|>",
+    "<|endoftext|>"
+   ]
+  },
+  "generation": {
+   "maxNewTokens": 1024,
+   "temperature": 0.7,
+   "topP": 0.8,
+   "repetitionPenalty": 1.1,
+   "repetitionWindow": 64,
+   "contextTokens": 4096
+  },
+  "quality": {
+   "rank": 0,
+   "summary": "",
+   "scores": []
+  },
+  "artifacts": [
+   {
+    "id": "onnx-q4f16",
+    "engine": "onnx-webgpu",
+    "format": "onnx",
+    "precision": "q4f16",
+    "requiredGpuFeatures": [
+     "shader-f16"
+    ],
+    "graph": {
+     "path": "onnx/model_q4f16.onnx",
+     "sizeBytes": 483003582,
+     "sha256": "b11c1dd99efd57e6c6e5bc4443a019931a5fbd5dd500d48644d8225f5ce0b2cb"
+    },
+    "kvCacheType": "float16",
+    "largestTensorBytes": 272269312,
+    "computeOps": 535
+   }
+  ]
+ }
+}

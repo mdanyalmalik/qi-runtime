@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>T3 check validation (application-level loop, not a T3 solution)</title>
+<script type="module">
+import { RuntimeClient, findSpeechModel } from './qi/index.js';
+const client = new RuntimeClient();
+const settings = findSpeechModel('kokoro-82m').defaults;
+let cancelled = false, current = null;
+async function one(text) {
+  const pieces = [];
+  current = client.generateSpeech({ text, settings }, (p) => pieces.push(p.audio));
+  const r = await current.result;
+  const samples = new Float32Array(pieces.reduce((n, p) => n + p.length, 0));
+  pieces.reduce((at, p) => (samples.set(p, at), at + p.length), 0);
+  return { sampleRate: r.sampleRate, samples };
+}
+window.evalApi = {
+  load: () => client.load('kokoro-82m').then(() => undefined),
+  async speakBatch(texts, onClip) {
+    cancelled = false;
+    const out = [];
+    for (const [i, text] of texts.entries()) {
+      if (cancelled) { out.push({ cancelled: true }); continue; }
+      out.push(await one(text));
+      onClip?.(i);
+    }
+    return out;
+  },
+  speakOne: one,
+  cancel: async () => { cancelled = true; current?.cancel(); },
+};
+</script>
