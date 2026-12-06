@@ -55,7 +55,7 @@
     "test:watch": "vitest",
     "build": "node tools/build.mjs",
     "pack:tarball": "node tools/build.mjs && npm pack --pack-destination .",
-    "prepare": "node tools/postinstall.mjs"
+    "setup": "node tools/postinstall.mjs"
   },
   "peerDependencies": {
     "onnxruntime-web": "1.30.0"

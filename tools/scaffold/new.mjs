@@ -2,7 +2,7 @@
 // Starting points for extending the runtime (docs/recipes/). Writes new files only (never overwrites) and prints the
 // edits to make by hand, with where they go.
 //
-//   node tools/scaffold/new.mjs task <name> <engine>          e.g. task speech.generate-batch speech
+//   node tools/scaffold/new.mjs task <name> <engine>          e.g. task chat.score chat
 //   node tools/scaffold/new.mjs pipeline <engine> <kind>      e.g. pipeline transcribe wav2vec2
 //   node tools/scaffold/new.mjs export <family>               e.g. export wav2vec2
 //

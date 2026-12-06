@@ -1,4 +1,4 @@
-// `npm install` in this repo (the `prepare` script): patch and replace the onnxruntime-web that the tests use (a dev dependency here). When
+// `npm run setup` in this repo, after npm install: patch and replace the onnxruntime-web that the tests use (a dev dependency here). When
 // qi-runtime is installed as a dependency, the project that installs it runs tools/patch-ort.mjs and tools/ort/install.mjs
 // itself (onnxruntime-web is a peer dependency), so this does nothing inside node_modules.
 

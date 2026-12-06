@@ -214,7 +214,9 @@ export class RuntimeClient {
       this.crashed(`The model stopped responding (nothing for ${Math.round(limit / 1000)} s), so it was stopped.`);
       return;
     }
-    if (this.pending.size === 0 || this.dead || LOAD_STATES.has(this.status.state)) {
+    // On the CPU (no usable GPU) one ONNX Runtime run blocks the worker for as long as it takes, so silence there is
+    // not a sign of death: only the long watchdog applies.
+    if (this.pending.size === 0 || this.dead || LOAD_STATES.has(this.status.state) || this.status.load?.processor === 'cpu') {
       this.pingSentAt = null;
       return;
     }

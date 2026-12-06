@@ -144,7 +144,7 @@ path-only API: [docs/migration.md](docs/migration.md).
 ## Development
 
 ```sh
-npm install                          # also patches and replaces the onnxruntime-web the tests use
+npm install && npm run setup         # setup: patches and replaces the onnxruntime-web the tests use
 npm test                             # unit and reference tests (vitest)
 npm run typecheck
 npm run build                        # dist/

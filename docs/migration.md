@@ -64,7 +64,7 @@ the engine from `loadOptions`.
   development features off.
 - `GenerationRequest`, `SpeechGenerationRequest`, `ImageGenerationRequest` and `TranscriptionRequest` take an
   optional `pipelineOptions`.
-- npm: the repository's own setup runs from `prepare` instead of `postinstall`; `onnxruntime-web` is an optional
+- npm: the repository's own setup is `npm run setup` (no install scripts, so installing the package runs nothing); `onnxruntime-web` is an optional
   peer dependency (needed only by source consumers; the package carries its own copy).
 
 ## 6. Using the package instead of the source
@@ -75,3 +75,14 @@ import { RuntimeClient, encodeWav } from 'qi-runtime'; // was 'qi-runtime/runtim
 
 No Vite configuration, no `patch-ort`/`install` postinstall, no `onnxruntime-web` dependency: `dist/` carries ONNX
 Runtime's files. Source imports by path keep working for applications developed alongside the runtime.
+
+## 7. Since the first extensible version
+
+- Vite applications using the source: replace the hand-written settings with `plugins: [qiRuntime()]` from
+  `qi-runtime/vite`, and the two postinstall scripts with `qi-runtime setup-ort`.
+- `unload()` and `load()` right after a Cancel now wait (up to 10 s) for the request to stop instead of failing
+  with `busy`; code that retried on `busy` can drop the retry.
+- A worker that stops answering while requests are pending (GPU runs only) is treated as crashed after about 50 s
+  (`runtime-crashed`), not 300 s; a `load()` caught by that is retried once in a fresh worker.
+- Speech recognition of audio longer than 30 s cuts it in pauses rather than every 30 s exactly, so transcripts of
+  long audio can differ slightly from before (usually fewer split words).

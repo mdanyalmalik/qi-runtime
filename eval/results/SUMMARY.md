@@ -1,5 +1,9 @@
 # Comparison results (single runs, 2026-12-06)
 
+Code: baseline = tag `baseline-extensibility` (runtime c6c2866, website 007d322); modified = tag `eval-runs`
+(runtime c4b582a; its source is identical to be06cf9, the commit before the first run: later commits only touched
+eval/, which workspaces exclude). The fixes made after the runs (55e5e38 and later) were **not** evaluated.
+
 14 runs, one per cell, each a fresh Claude Haiku agent (Agent tool, `model: haiku`) in a clean workspace, judged by
 the hidden checks (eval/checks/). Same machine, one run at a time, models served from the same local mirror. Per-run
 records: eval/results/<run>/{run.json, checks.json, report.md, runtime.diff}. T0 (the fork's Qwen3-TTS Base work)
@@ -62,12 +66,27 @@ the smoke page.
 
 ## Protocol notes
 
+- **T3-M-docs-1 and T3-M-guide-1 possibly contaminated**: their workspaces' docs contained the shape of the answer
+  — tools/scaffold/new.mjs used `task speech.generate-batch speech` as its usage example, and docs/migration.md §4
+  maps the fork's `generateSpeechBatch` onto the task table. Both agents used that task name. The example was changed
+  after the runs (to `chat.score`); a repeat should also drop the fork example from what agents see. The T3 layer
+  result rests partly on this.
+- My cancel/unload reproduction (Whisper Tiny, about a minute) ran on the GPU while T2-B-docs-1 was running.
+
 - T2-B-docs-1 read files outside its workspace (the website's Vite config, the outer runtime's client.ts tail and git
   log), so it may have seen the modified registerModels; marked possibly contaminated (SPEC.md amendment 4). Later
   runs were told explicitly not to.
 - From T2-M-docs on, workspaces link the local test data so the suite can pass (amendment 4).
 - Timings include each agent's own extra testing, which varied a lot (T1-M-guide spent 22 min); tokens are the
   steadier effort measure here.
+
+## Other labels
+
+- Regressions: only T3 measured the runtime test suite (check 4). For T2's baseline runs, which changed the library,
+  "suite passes" is the agents' own report.
+- The Transformers.js WebGPU loop on T2 (hence CPU, 11.2 s vs 0.43 s) is the agent's report, not reproduced here.
+- Execution performance did not differ between baseline and modified arms: T1 real-time factor 0.038–0.041, T2 0.43–0.45 s
+  for 24 tokens, T3 real-time factor 0.225–0.228 (same engines; the changes are in plumbing, not compute).
 
 ## Not shown by these runs
 

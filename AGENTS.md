@@ -34,6 +34,7 @@ pipeline, not a configuration mistake.
 ## Commands (run from the repository root)
 
 ```sh
+npm install && npm run setup   # once: dependencies, and the patched onnxruntime-web the tests use
 npm test                    # all unit and reference tests; must pass before you finish
 npm run typecheck
 npm run build               # dist/ (also checks the ONNX Runtime files)
