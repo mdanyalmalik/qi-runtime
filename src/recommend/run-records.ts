@@ -48,7 +48,7 @@ export function environmentKey(gpu: GpuIdentity, userAgent: string): string {
   const browser =
     /(Edg|Chrome|Firefox|Version)\/(\d+)/.exec(userAgent)?.slice(1, 3).join(' ').replace('Version', 'Safari') ?? 'unknown';
   // The pinned runtime version (read from package.json so the page doesn't load the runtime itself).
-  const runtime = packageJson.dependencies['onnxruntime-web'];
+  const runtime = packageJson.peerDependencies['onnxruntime-web'];
   return [gpu.vendor, gpu.architecture, gpu.description, browser, `ort ${runtime}`].join(' | ');
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Patches the installed ONNX Runtime Web (run by `npm install`, as postinstall) so the WebGPU execution provider's
+// Patches the project's installed ONNX Runtime Web (see ort/find-ort.mjs; run from a postinstall script) so the WebGPU execution provider's
 // options can carry any of its native options: { name: 'webgpu', qiOptions: { enableGraphCapture: '1', ... } } passes
 // each entry through. ONNX Runtime Web passes only a few by name, and passes enableGraphCapture only from the session
 // option of that name, which also makes every run of the session reuse the first run's inputs and outputs: a session
@@ -10,10 +10,10 @@
 // still applies, and update it, when upgrading.
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { findOrt } from './ort/find-ort.mjs';
 
-const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'onnxruntime-web', 'dist');
+const dist = join(findOrt(), 'dist');
 const MARK = '/*qi-ep-options*/';
 // Minified: `let{enableGraphCapture:X}=<session options>;if(typeof X=="boolean"&&X&&<append>(<options>,"enableGraphCapture","1",<allocs>),typeof <ep>.preferredLayout`.
 const MINIFIED = /(let\{enableGraphCapture:(\w+)\}=\w+;)(if\(typeof \2=="boolean"&&\2&&(\w+)\((\w+),"enableGraphCapture","1",(\w+)\),typeof (\w+)\.preferredLayout)/g;

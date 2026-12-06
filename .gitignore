@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.DS_Store
+*.tsbuildinfo
+__pycache__/
+*.pyc
+# Our own ONNX exports of models, built locally and uploaded to Hugging Face separately; never commit.
+exports/
+# Python environments and downloaded/reference model files for the export and reference tools.
+tools/export/.venv/
+tools/export/.cache/
+tools/reference/.venv/
+tools/reference/.cache/

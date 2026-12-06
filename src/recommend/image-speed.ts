@@ -2,7 +2,6 @@
 // rest from the device test. Estimates scale times measured on a reference Mac by compute speed, since a
 // diffusion model's steps are compute-bound (large convolutions and attention over the whole image).
 
-import { useSyncExternalStore } from 'react';
 import { findImageModel, type ImageModelSpec, type ImageSettings } from '../catalogue/image-models';
 import type { DeviceTestResult } from '../device/device-test';
 
@@ -49,14 +48,10 @@ export function recordImageSpeed(
   for (const l of listeners) l();
 }
 
-export function useImageSpeed(modelId: string): ImageSpeed | null {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => measuredImageSpeed(modelId),
-  );
+/** Calls `listener` whenever a measured speed changes; returns the unsubscribe function. */
+export function subscribeImageSpeed(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /** The model's default number of steps (1 for a model without a steps setting). */

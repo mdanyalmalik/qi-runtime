@@ -1,0 +1,31 @@
+{
+  "name": "qi-runtime",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "version": "0.0.0",
+  "description": "Quick Inference's browser runtime: download, store and run models in web pages with WebGPU (or the CPU).",
+  "repository": "github:mdanyalmalik/qi-runtime",
+  "type": "module",
+  "exports": {
+    "./*.json": "./src/*.json",
+    "./*": "./src/*.ts",
+    "./tools/*": "./tools/*"
+  },
+  "files": ["src", "tools/ort", "tools/patch-ort.mjs", "tools/postinstall.mjs", "LICENSE", "README.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir src",
+    "test:watch": "vitest",
+    "postinstall": "node tools/postinstall.mjs"
+  },
+  "peerDependencies": {
+    "onnxruntime-web": "1.30.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "onnxruntime-web": "1.30.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.3",
+    "vitest": "5.0.1"
+  }
+}

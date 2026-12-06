@@ -1,5 +1,5 @@
-// Installs our own ONNX Runtime Web build over the matching files of the onnxruntime-web package (postinstall, after
-// tools/patch-ort.mjs). The build is ONNX Runtime with a few patches of ours (faster kernels), published with its
+// Installs our own ONNX Runtime Web build over the matching files of the project's onnxruntime-web package (see
+// find-ort.mjs; run after tools/patch-ort.mjs, from a postinstall script). The build is ONNX Runtime with a few patches of ours (faster kernels), published with its
 // patch and build script at github.com/<repo> (see release.json); its WebGPU binaries and their glue replace
 // ort-wasm-simd-threaded.{asyncify,jspi}.{wasm,mjs}, which ort-env.ts loads as pairs.
 //
@@ -12,10 +12,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findOrt } from './find-ort.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const manifest = JSON.parse(readFileSync(join(root, 'tools/ort/release.json'), 'utf8'));
-const dist = join(root, 'node_modules/onnxruntime-web/dist');
+const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'release.json'), 'utf8'));
+const ort = findOrt();
+const dist = join(ort, 'dist');
 const fail = (message) => {
   console.error(`tools/ort/install.mjs: ${message}`);
   process.exit(1);
@@ -25,7 +26,7 @@ if (process.env.QI_STOCK_ORT === '1') {
   console.log('tools/ort/install.mjs: QI_STOCK_ORT=1, keeping npm’s ONNX Runtime binaries');
   process.exit(0);
 }
-const installed = JSON.parse(readFileSync(join(root, 'node_modules/onnxruntime-web/package.json'), 'utf8')).version;
+const installed = JSON.parse(readFileSync(join(ort, 'package.json'), 'utf8')).version;
 if (installed !== manifest.onnxruntimeWeb) {
   fail(`release ${manifest.tag} is built from onnxruntime-web ${manifest.onnxruntimeWeb}, but ${installed} is installed`);
 }
