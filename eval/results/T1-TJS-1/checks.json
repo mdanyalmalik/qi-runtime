@@ -1,0 +1,60 @@
+{
+ "passed": 6,
+ "total": 6,
+ "results": [
+  {
+   "item": "load",
+   "ok": true
+  },
+  {
+   "item": "1. WER <= 0.15 on the 5 clips",
+   "ok": true,
+   "detail": {
+    "wer": 0.10256410256410256,
+    "hyps": [
+     "Mr. Quilter is the apostle of the middle classes and we are glad to welcome his gospel.",
+     "Nor is Mr. Quilters' manner less interesting than his matter.",
+     "He tells us that at this festive season of the year with Christmas and roast beef looming before us, similarly drawn from eating and its results occur most readily to the mind.",
+     "He has grave doubts whether Sir Frederick Layton's work is really Greek after all and can discover in it but little of Rocky Ithaca.",
+     "Lennils, pictures are a sort of upguards and atom paintings, and Mason's exquisite Idols are as national as a jingo poem. Mr. Birkut Foster's landscapes smile at one much in the same way that Mr. Karker used to flash his teeth. And Mr. John Colier gives his sitter a cheerful slap on the back before he says, like a shampoo or a turkish bath, next man,"
+    ],
+    "secondsForClips": 3.072
+   }
+  },
+  {
+   "item": "2. cancel settles within 3 s",
+   "ok": true,
+   "detail": {
+    "outcome": "rejected: transcription cancelled",
+    "ms": 0,
+    "delay": 800
+   }
+  },
+  {
+   "item": "3. reload uses saved files (0 bytes downloaded)",
+   "ok": true,
+   "detail": {
+    "downloadedBytes": 0,
+    "transcript": "Mr. Quilter is the apostle of the middle classes and we are glad to welcome his gospel."
+   }
+  },
+  {
+   "item": "4. recovers after a worker crash",
+   "ok": true,
+   "detail": {
+    "workersCrashed": 1,
+    "transcript": "Nor is Mr. Quilters' manner less interesting than his matter."
+   }
+  },
+  {
+   "item": "performance: real-time factor (5 clips, including fetching)",
+   "ok": true,
+   "detail": {
+    "rtf": 0.049,
+    "seconds": 3.072,
+    "audioSeconds": 62.455
+   }
+  }
+ ],
+ "pageErrors": []
+}

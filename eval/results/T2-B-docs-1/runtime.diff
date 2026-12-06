@@ -1,0 +1,222 @@
+diff --git a/src/catalogue/check-spec.test.ts b/src/catalogue/check-spec.test.ts
+new file mode 100644
+index 0000000..27d53d8
+--- /dev/null
++++ b/src/catalogue/check-spec.test.ts
+@@ -0,0 +1,29 @@
++import { describe, expect, it } from 'vitest';
++import { checkModelSpec } from './check-spec';
++import { findModel } from './models';
++
++const spec = () => structuredClone(findModel('qwen2.5-0.5b-instruct')!);
++
++describe('checkModelSpec', () => {
++  it('accepts a catalogue entry', () => {
++    expect(checkModelSpec(spec()).id).toBe('qwen2.5-0.5b-instruct');
++  });
++
++  it('names the file whose size is missing', () => {
++    const s = spec();
++    delete (s.artifacts[0]!.graph as { sizeBytes?: number }).sizeBytes;
++    expect(() => checkModelSpec(s)).toThrow(/onnx\/model_q4f16\.onnx.*sizeBytes is missing/);
++  });
++
++  it('names the tokenizer when its size is not a positive integer', () => {
++    const s = spec();
++    s.tokenizer.sizeBytes = 0;
++    expect(() => checkModelSpec(s)).toThrow(/tokenizer \(tokenizer\.json\)\.sizeBytes must be a positive integer/);
++  });
++
++  it('names a bad external data file', () => {
++    const s = spec();
++    s.artifacts[0]!.externalData = [{ path: 'onnx/model.onnx_data', sizeBytes: 1.5, sha256: 'a'.repeat(64) }];
++    expect(() => checkModelSpec(s)).toThrow(/externalData\[0\] \(onnx\/model\.onnx_data\)\.sizeBytes/);
++  });
++});
+diff --git a/src/catalogue/check-spec.ts b/src/catalogue/check-spec.ts
+new file mode 100644
+index 0000000..3397df7
+--- /dev/null
++++ b/src/catalogue/check-spec.ts
+@@ -0,0 +1,59 @@
++// Checks a model description handed to the runtime at run time (RuntimeClient.registerModel), before the runtime
++// uses it. A description that fails names the field, or the file, that is wrong. The catalogue's own entries are
++// written by hand and not checked here.
++
++import type { ArtifactFile, ModelSpec } from './models';
++
++const SHA256 = /^[0-9a-f]{64}$/;
++
++function fail(id: string, where: string, problem: string): never {
++  throw new Error(`Invalid model description for ${id || '(no id)'}: ${where} ${problem}.`);
++}
++
++function positiveInteger(value: unknown): value is number {
++  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
++}
++
++function checkFile(id: string, where: string, file: unknown): void {
++  if (!file || typeof file !== 'object') fail(id, where, 'is missing');
++  const f = file as Partial<ArtifactFile>;
++  const name = typeof f.path === 'string' && f.path ? `${where} (${f.path})` : where;
++  if (typeof f.path !== 'string' || !f.path) fail(id, `${where}.path`, 'must be a non-empty string');
++  if (f.sizeBytes === undefined) fail(id, `${name}.sizeBytes`, 'is missing');
++  if (!positiveInteger(f.sizeBytes)) fail(id, `${name}.sizeBytes`, `must be a positive integer (got ${String(f.sizeBytes)})`);
++  if (typeof f.sha256 !== 'string' || !SHA256.test(f.sha256)) fail(id, `${name}.sha256`, 'must be 64 lowercase hex digits');
++}
++
++function checkFields(id: string, where: string, object: unknown, fields: Record<string, 'integer' | 'string' | 'array' | 'object'>): void {
++  const o = (object ?? {}) as Record<string, unknown>;
++  for (const [key, kind] of Object.entries(fields)) {
++    const value = o[key];
++    const ok =
++      kind === 'integer' ? positiveInteger(value) : kind === 'array' ? Array.isArray(value) : kind === 'object' ? !!value && typeof value === 'object' : typeof value === 'string' && value !== '';
++    if (!ok) fail(id, `${where}.${key}`, `must be a ${kind === 'integer' ? 'positive integer' : kind === 'string' ? 'non-empty string' : kind} (got ${JSON.stringify(value) ?? 'nothing'})`);
++  }
++}
++
++/** Returns `spec` as a ModelSpec, or throws an Error naming the first bad field or file. */
++export function checkModelSpec(spec: unknown): ModelSpec {
++  if (!spec || typeof spec !== 'object') throw new Error('Invalid model description: expected an object.');
++  const s = spec as Partial<ModelSpec>;
++  const id = typeof s.id === 'string' ? s.id : '';
++  checkFields(id, 'spec', s, { id: 'string', name: 'string', task: 'string', source: 'object', architecture: 'object', tokenizer: 'object', promptFormat: 'object', generation: 'object', quality: 'object', artifacts: 'array' });
++  if (s.task !== 'chat') fail(id, 'spec.task', 'must be "chat"');
++  checkFields(id, 'source', s.source, { repo: 'string', revision: 'string' });
++  if (s.source!.host !== 'huggingface') fail(id, 'source.host', 'must be "huggingface"');
++  checkFields(id, 'architecture', s.architecture, { layers: 'integer', hiddenSize: 'integer', kvHeads: 'integer', headDim: 'integer', vocabSize: 'integer', maxContextTokens: 'integer', parameterCount: 'integer' });
++  checkFields(id, 'promptFormat', s.promptFormat, { kind: 'string', stopTokens: 'array' });
++  checkFields(id, 'generation', s.generation, { maxNewTokens: 'integer', contextTokens: 'integer' });
++  checkFile(id, 'tokenizer', s.tokenizer);
++  if (s.artifacts!.length === 0) fail(id, 'spec.artifacts', 'must list at least one artifact');
++  s.artifacts!.forEach((artifact, i) => {
++    const where = `artifacts[${i}]`;
++    if (artifact?.engine !== 'onnx-webgpu' || artifact.format !== 'onnx') fail(id, `${where}`, 'must be an onnx-webgpu ONNX artifact');
++    checkFields(id, where, artifact, { id: 'string', precision: 'string', kvCacheType: 'string', largestTensorBytes: 'integer', computeOps: 'integer', requiredGpuFeatures: 'array' });
++    checkFile(id, `${where}.graph`, artifact.graph);
++    (artifact.externalData ?? []).forEach((file, j) => checkFile(id, `${where}.externalData[${j}]`, file));
++  });
++  return spec as ModelSpec;
++}
+diff --git a/src/runtime/client.ts b/src/runtime/client.ts
+index 26e35e7..5d63946 100644
+--- a/src/runtime/client.ts
++++ b/src/runtime/client.ts
+@@ -13,6 +13,8 @@
+ 
+ import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep, MemoryCheck } from '../device/device-test';
+ import { modelName, modelWeightBytes } from '../catalogue/index';
++import { checkModelSpec } from '../catalogue/check-spec';
++import type { ModelSpec } from '../catalogue/models';
+ import { simulation, workerName } from '../device/simulation';
+ import { backgroundDownloadsSupported, backgroundRegistration, downloadInBackground } from './background-download';
+ import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
+@@ -93,6 +95,28 @@ export class RuntimeClient {
+   /** Risky steps the browser killed the page during, on a previous visit (see breadcrumbs.ts). */
+   private crashes: Breadcrumb[];
+ 
++  /**
++   * Model descriptions registered by the page, by id: a model with one of these ids loads from its description (not the
++   * catalogue's entry). Checked here, and the worker is told (see spawn).
++   */
++  private readonly registered = new Map<string, ModelSpec>();
++
++  /**
++   * Registers a model description for its id (validated first; throws an Error naming the bad field or file). The next
++   * load of that id uses it. A different description than the one loaded (or downloading) makes the runtime restart,
++   * so the next load really checks and loads the new files.
++   */
++  registerModel(spec: ModelSpec): void {
++    const checked = checkModelSpec(spec);
++    const previous = this.registered.get(checked.id);
++    this.registered.set(checked.id, checked);
++    if (previous && JSON.stringify(previous) !== JSON.stringify(checked) && this.status.modelId === checked.id) {
++      this.restart();
++    } else {
++      this.post({ kind: 'models', models: [...this.registered.values()] });
++    }
++  }
++
+   /** The worker crashed and was terminated: the next request starts a fresh one (it would never answer). */
+   private dead = false;
+   /** The model a load in progress is for (the worker may crash before it reports any status for it). */
+@@ -528,6 +552,8 @@ export class RuntimeClient {
+ 
+   private spawn(): Worker {
+     const worker = new Worker(new URL('./worker/runtime.worker.ts', import.meta.url), { type: 'module', name: workerName() });
++    // A fresh worker knows the models the page registered (a restart replaces the worker).
++    if (this.registered.size > 0) worker.postMessage({ kind: 'models', models: [...this.registered.values()] } satisfies WorkerRequest);
+     worker.onmessage = (e: MessageEvent<WorkerEvent>) => {
+       if (worker !== this.worker) return;
+       this.lastHeard = Date.now();
+diff --git a/src/runtime/worker/protocol.ts b/src/runtime/worker/protocol.ts
+index a84af5c..912d950 100644
+--- a/src/runtime/worker/protocol.ts
++++ b/src/runtime/worker/protocol.ts
+@@ -5,6 +5,7 @@ import type { TranscriptionRequest, TranscriptionResult } from '../asr/asr-engin
+ 
+ import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep, MemoryCheck } from '../../device/device-test';
+ import type { DeviceReport } from '../../device/probe';
++import type { ModelSpec } from '../../catalogue/models';
+ import type { AdapterFault } from '../onnx/onnx-adapter';
+ import type {
+   CompatibilityReport,
+@@ -69,6 +70,8 @@ export interface CheckResult {
+ }
+ 
+ export type WorkerRequest =
++  /** The model descriptions the page registered (RuntimeClient.registerModel): they replace the worker's list. */
++  | { kind: 'models'; models: ModelSpec[] }
+   | { kind: 'check'; requestId: number; modelId: string }
+   /** `artifact`: development only, see RuntimeClient.load. */
+   /** `streamExperts`: run a mixture-of-experts model with streamed experts and this much memory for them. */
+diff --git a/src/runtime/worker/runtime.worker.ts b/src/runtime/worker/runtime.worker.ts
+index c881c88..6d7d4a5 100644
+--- a/src/runtime/worker/runtime.worker.ts
++++ b/src/runtime/worker/runtime.worker.ts
+@@ -173,8 +173,11 @@ function throwIfCancelled(signal: AbortSignal): void {
+   if (signal.aborted) throw new RuntimeError('cancelled', 'Loading was cancelled.');
+ }
+ 
++/** Model descriptions the page registered (see RuntimeClient.registerModel); they take precedence over the catalogue. */
++let registeredModels = new Map<string, ModelSpec>();
++
+ function requireModel(modelId: string): ModelSpec {
+-  const model = findModel(modelId);
++  const model = registeredModels.get(modelId) ?? findModel(modelId);
+   if (!model) throw new RuntimeError('load-failed', `Unknown model ${modelId}`);
+   return model;
+ }
+@@ -849,6 +852,11 @@ async function handle(msg: WorkerRequest): Promise<void> {
+       return respond(msg.requestId, () => generateSpeech(msg.requestId, msg));
+     case 'transcribe':
+       return respond(msg.requestId, () => transcribe(msg.requestId, msg));
++    case 'models':
++      registeredModels = new Map(msg.models.map((m) => [m.id, m]));
++      // Their saved files are kept: the store deletes whatever the catalogue doesn't list when it starts (in this worker).
++      store.keep(new Map(msg.models.flatMap((m) => [m.tokenizer, ...m.artifacts.flatMap(onnxWeightFiles)].map((f) => [artifactKey(m, f), f.sha256] as const))));
++      return;
+     case 'cancel':
+       if (activeGeneration === msg.targetRequestId && status.state === 'generating') {
+         adapter.cancel();
+diff --git a/src/store/model-store.ts b/src/store/model-store.ts
+index e9929df..6220f82 100644
+--- a/src/store/model-store.ts
++++ b/src/store/model-store.ts
+@@ -89,7 +89,15 @@ export class ModelStore {
+    * @param listed The files to keep: record key (see artifactKey) → expected
+    *   SHA-256. Anything else saved is deleted at start-up. Omit to keep everything.
+    */
+-  constructor(private readonly listed?: ReadonlyMap<string, string>) {}
++  constructor(private readonly listed?: Map<string, string>) {}
++
++  /**
++   * Adds files to keep (record key → expected SHA-256), e.g. a model description the page registered at run time.
++   * Call before init(), which deletes what isn't listed.
++   */
++  keep(files: ReadonlyMap<string, string>): void {
++    for (const [key, sha256] of files) this.listed?.set(key, sha256);
++  }
+ 
+   /** Checks the browser supports the store, then repairs leftovers from earlier crashes. False if unusable. */
+   init(): Promise<boolean> {

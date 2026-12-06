@@ -1,0 +1,50 @@
+{
+ "run": "T1-B-docs-1",
+ "task": "T1",
+ "arm": "B-docs",
+ "model": "claude-haiku (Agent tool, model: haiku)",
+ "startedAt": "2026-12-06T15:41:02Z",
+ "elapsedMinutes": 10.0,
+ "tokens": 146730,
+ "interventions": [],
+ "changed": {
+  "runtime": [],
+  "runtimeStat": "",
+  "app": [
+   "index.html",
+   "package-lock.json",
+   "package.json",
+   "serve/assets/index-BB5fLRgO.js",
+   "serve/assets/ort-wasm-simd-threaded-DcHrbrbl.wasm",
+   "serve/assets/ort-wasm-simd-threaded-qyIweqWS.mjs",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CFGrwe2Q.wasm",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CLZIkO03.mjs",
+   "serve/assets/ort-wasm-simd-threaded.jspi-61-FbvvS.wasm",
+   "serve/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+   "serve/assets/ort.jspi.bundle.min-DW7ocfdZ.js",
+   "serve/assets/ort.wasm.bundle.min-Cvo_s67G.js",
+   "serve/assets/ort.webgpu.bundle.min-BJhfGqRB.js",
+   "serve/assets/rolldown-runtime-I1t7kcUN.js",
+   "serve/assets/runtime.worker-CNYmmNCt.js",
+   "serve/index.html",
+   "src/main.ts",
+   "vite.config.mjs"
+  ]
+ },
+ "layers": [
+  "app"
+ ],
+ "checks": {
+  "passed": 6,
+  "total": 6,
+  "items": [
+   "PASS load",
+   "PASS 1. WER <= 0.15 on the 5 clips",
+   "PASS 2. cancel settles within 3 s",
+   "PASS 3. reload uses saved files (0 bytes downloaded)",
+   "PASS 4. recovers after a worker crash",
+   "PASS performance: real-time factor (5 clips, including fetching)"
+  ]
+ },
+ "toolUses": 30
+}

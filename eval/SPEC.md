@@ -123,3 +123,7 @@ Each found while preparing fixtures, before any agent run; the task requirements
 3. 2026-12-06, T3 interface: check 3 needs the single-text path, so the page also exposes
    `evalApi.speakOne(text) -> { sampleRate, samples }` calling the library's existing `generateSpeech`. Reference clips:
    eval/fixtures/t3-kokoro/ (voice af_heart, speed 1, recorded on the baseline; a repeat gave identical samples).
+4. 2026-12-06, after run T2-B-docs-1 (protocol only): workspaces link the local test data (exports/,
+   tools/export/.cache/) so the runtime's suite can pass in a clean checkout (both versions; it matters for T3 check
+   4), and common.md says explicitly not to read outside the workspace: T2-B-docs-1's agent read the website's Vite
+   config and the outer runtime's client.ts and git log. Its result stands, marked as possibly contaminated.

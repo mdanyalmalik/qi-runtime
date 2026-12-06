@@ -1,0 +1,64 @@
+{
+ "passed": 8,
+ "total": 8,
+ "results": [
+  {
+   "item": "spec() returns a description",
+   "ok": true
+  },
+  {
+   "item": "2a. size removed: refused, naming it",
+   "ok": true,
+   "detail": {
+    "file": "onnx/model_q4f16.onnx",
+    "outcome": "Error: Invalid model description for qwen2.5-0.5b-instruct-onnx-community: artifacts[0].graph (onnx/model_q4f16.onnx).sizeBytes is missing.\n    at Y (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:142872)\n    at Xn (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:143236)\n    at http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:145053\n    at Array.forEach (<anonymous>)\n    at Zn (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:144773)\n    at Pr.registerModel (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:151283)\n    at Object.register (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:163187)\n    at <anonymous>:1:9"
+   }
+  },
+  {
+   "item": "2b. size off by one: refused, naming it",
+   "ok": true,
+   "detail": {
+    "file": "tokenizer.json",
+    "outcome": "Q: tokenizer.json: expected 7031674 bytes, received 7031673\n    at Pr.onEvent (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:161351)\n    at e.onmessage (http://127.0.0.1:56857/assets/index-QRXVDT8O.js:60:159529)"
+   }
+  },
+  {
+   "item": "load",
+   "ok": true
+  },
+  {
+   "item": "1. reply begins with the reference’s first 16 tokens",
+   "ok": true,
+   "detail": {
+    "reply": "The sky is blue because it reflects the sunlight directly, which causes the light to scatter and bend as it passes through the",
+    "expected": "The sky is blue because it reflects the sunlight directly, which causes the light to"
+   }
+  },
+  {
+   "item": "3a. cancel settles within 3 s",
+   "ok": true,
+   "detail": {
+    "outcome": "resolved",
+    "ms": 2,
+    "delay": 800
+   }
+  },
+  {
+   "item": "3b. unload",
+   "ok": true
+  },
+  {
+   "item": "performance: 24-token reply",
+   "ok": true,
+   "detail": {
+    "seconds": 0.432
+   }
+  }
+ ],
+ "pageErrors": [
+  "log: Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:56857/favicon.ico",
+  "log: \u001b[0;93m2026-12-06 17:40:51.409198 [W:onnxruntime:, graph.cc:5607 CleanUnusedInitializersAndNodeArgs] Removing initializer 'model.embed_tokens.weight'. It is not used by any node and should be removed from the model.\u001b[m http://127.0.0.1:56857/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+  "log: \u001b[0;93m2026-12-06 17:40:51.625799 [W:onnxruntime:, session_state.cc:1397 VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers which may or may not have an negative impact on performance. e.g. ORT explicitly assigns shape related ops to CPU to improve perf http://127.0.0.1:56857/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+  "log: \u001b[0;93m2026-12-06 17:40:51.625799 [W:onnxruntime:, session_state.cc:1399 VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.\u001b[m http://127.0.0.1:56857/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs"
+ ]
+}

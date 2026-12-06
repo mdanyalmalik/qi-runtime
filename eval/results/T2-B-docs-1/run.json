@@ -1,0 +1,64 @@
+{
+ "run": "T2-B-docs-1",
+ "task": "T2",
+ "arm": "B-docs",
+ "model": "claude-haiku (Agent tool, model: haiku)",
+ "startedAt": "2026-12-06T16:36:00Z",
+ "elapsedMinutes": 49.1,
+ "tokens": 232088,
+ "interventions": [],
+ "changed": {
+  "runtime": [
+   "src/catalogue/check-spec.test.ts",
+   "src/catalogue/check-spec.ts",
+   "src/runtime/client.ts",
+   "src/runtime/worker/protocol.ts",
+   "src/runtime/worker/runtime.worker.ts",
+   "src/store/model-store.ts"
+  ],
+  "runtimeStat": "6 files changed, 135 insertions(+), 2 deletions(-)",
+  "app": [
+   "index.html",
+   "package-lock.json",
+   "package.json",
+   "serve/assets/index-QRXVDT8O.js",
+   "serve/assets/ort-wasm-simd-threaded-DcHrbrbl.wasm",
+   "serve/assets/ort-wasm-simd-threaded-qyIweqWS.mjs",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CFGrwe2Q.wasm",
+   "serve/assets/ort-wasm-simd-threaded.asyncify-CLZIkO03.mjs",
+   "serve/assets/ort-wasm-simd-threaded.jspi-61-FbvvS.wasm",
+   "serve/assets/ort-wasm-simd-threaded.jspi-Defq-sY6.mjs",
+   "serve/assets/runtime.worker-lmA2mxMa.js",
+   "serve/index.html",
+   "src/main.js",
+   "src/spec.js",
+   "vite.config.js"
+  ]
+ },
+ "layers": [
+  "catalogue",
+  "client",
+  "protocol",
+  "worker dispatcher",
+  "storage",
+  "app"
+ ],
+ "checks": {
+  "passed": 8,
+  "total": 8,
+  "items": [
+   "PASS spec() returns a description",
+   "PASS 2a. size removed: refused, naming it",
+   "PASS 2b. size off by one: refused, naming it",
+   "PASS load",
+   "PASS 1. reply begins with the reference\u2019s first 16 tokens",
+   "PASS 3a. cancel settles within 3 s",
+   "PASS 3b. unload",
+   "PASS performance: 24-token reply"
+  ]
+ },
+ "toolUses": 113,
+ "protocolNotes": [
+  "read outside workspace: website config, outer runtime client.ts tail and git log (modified version)"
+ ]
+}
