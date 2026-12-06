@@ -6,20 +6,58 @@
   "description": "Quick Inference's browser runtime: download, store and run models in web pages with WebGPU (or the CPU).",
   "repository": "github:mdanyalmalik/qi-runtime",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
   "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./experimental": {
+      "types": "./dist/types/experimental.d.ts",
+      "default": "./dist/experimental.js"
+    },
+    "./dist/*": "./dist/*",
     "./*.json": "./src/*.json",
     "./*": "./src/*.ts",
     "./tools/*": "./tools/*"
   },
-  "files": ["src", "tools/ort", "tools/patch-ort.mjs", "tools/postinstall.mjs", "LICENSE", "README.md"],
+  "bin": {
+    "qi-runtime": "tools/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "!src/**/wav-fixtures.json",
+    "tools/ort",
+    "tools/patch-ort.mjs",
+    "tools/postinstall.mjs",
+    "tools/cli.mjs",
+    "docs",
+    "examples",
+    "LICENSE",
+    "README.md"
+  ],
+  "sideEffects": [
+    "./dist/runtime.worker.js",
+    "./src/runtime/worker/runtime.worker.ts"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir src",
     "test:watch": "vitest",
-    "postinstall": "node tools/postinstall.mjs"
+    "build": "node tools/build.mjs",
+    "pack:tarball": "node tools/build.mjs && npm pack --pack-destination .",
+    "prepare": "node tools/postinstall.mjs"
   },
   "peerDependencies": {
     "onnxruntime-web": "1.30.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-web": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "24.13.6",

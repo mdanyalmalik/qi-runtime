@@ -1,0 +1,48 @@
+{
+ "pcm16Stereo": {
+  "b64": "UklGRkAAAABXQVZFZm10IBAAAAABAAIAQB8AAAB9AAAEABAATElTVAQAAABJTkZPZGF0YRAAAAAAAAAAAEAAwP9/AID//wEA",
+  "rate": 8000,
+  "left": [
+   0.0,
+   0.5,
+   0.999969482421875,
+   -3.0517578125e-05
+  ],
+  "right": [
+   0.0,
+   -0.5,
+   -1.0,
+   3.0517578125e-05
+  ]
+ },
+ "pcm8Mono": {
+  "b64": "UklGRigAAABXQVZFZm10IBAAAAABAAEAIlYAACJWAAABAAgAZGF0YQQAAACA/wBA",
+  "rate": 22050,
+  "samples": [
+   0.0,
+   0.9921875,
+   -1.0,
+   -0.5
+  ]
+ },
+ "pcm24Mono": {
+  "b64": "UklGRjAAAABXQVZFZm10IBAAAAABAAEAgLsAAIAyAgADABgAZGF0YQwAAAAAAAAAAEAAAID//38=",
+  "rate": 48000,
+  "samples": [
+   0.0,
+   0.5,
+   -1.0,
+   0.9999998807907104
+  ]
+ },
+ "float32Mono": {
+  "b64": "UklGRjQAAABXQVZFZm10IBAAAAADAAEAgD4AAAD6AAAEACAAZGF0YRAAAAAAAAAAAACAPgAAgL8AAAA/",
+  "rate": 16000,
+  "samples": [
+   0.0,
+   0.25,
+   -1.0,
+   0.5
+  ]
+ }
+}

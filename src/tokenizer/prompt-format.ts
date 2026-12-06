@@ -555,3 +555,6 @@ class PartsFormatter implements PromptFormatter {
     return out;
   }
 }
+
+/** Every prompt format the runtime builds (for checking model specs given at run time). */
+export const PROMPT_FORMAT_KINDS = Object.keys(SPECS) as PromptFormatKind[];

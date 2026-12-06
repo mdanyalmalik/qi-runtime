@@ -9,6 +9,8 @@
 // against their references (tools/reference/make_fixtures.py).
 
 import type { PromptFormatKind } from '../tokenizer/prompt-format';
+import { DEV } from '../config/env';
+import { findRegistered } from './registry';
 
 /**
  * 4-bit weights with fp16 maths ('q4f16') or fp32 maths ('q4', for GPUs without fp16 shaders); 'q2f16': 2-bit
@@ -4473,7 +4475,7 @@ export const NANBEIGE43_33B_Q4: ModelSpec = {
   ],
 };
 
-const ALL_MODELS: readonly ModelSpec[] = [
+export const ALL_MODELS: readonly ModelSpec[] = [
   SMOLLM2_360M_INSTRUCT,
   QWEN25_05B_INSTRUCT,
   QWEN3_06B,
@@ -4557,10 +4559,14 @@ const ALL_MODELS: readonly ModelSpec[] = [
 ];
 
 /** The chat models, without the development-only ones in production builds. */
-export const catalogue: readonly ModelSpec[] = ALL_MODELS.filter((m) => !m.experiment && (!m.devOnly || import.meta.env.DEV));
+export const catalogue: readonly ModelSpec[] = ALL_MODELS.filter((m) => !m.experiment && (!m.devOnly || DEV));
 
 export function findModel(id: string): ModelSpec | undefined {
-  return catalogue.find((m) => m.id === id) ?? (import.meta.env.DEV ? ALL_MODELS.find((m) => m.experiment && m.id === id) : undefined);
+  return (
+    catalogue.find((m) => m.id === id) ??
+    (DEV ? ALL_MODELS.find((m) => m.experiment && m.id === id) : undefined) ??
+    findRegistered('chat', id)
+  );
 }
 
 /** The files the ONNX engine's load of `artifact` needs, tokenizer first (small, so network problems show early) and the graph last. */
@@ -4625,6 +4631,6 @@ export function artifactUrl(model: Pick<ModelSpec, 'source'>, file: ArtifactFile
   const { repo, revision } = file.from ?? model.source;
   const path = file.from?.path ?? file.path;
   // Development: through the dev server, which serves files already on this Mac (vite.config.ts).
-  if (import.meta.env.DEV && globalThis.location) return new URL(`/__models/${repo.replace('/', '__')}/${revision}/${path}`, globalThis.location.origin).href;
+  if (DEV && globalThis.location) return new URL(`/__models/${repo.replace('/', '__')}/${revision}/${path}`, globalThis.location.origin).href;
   return `https://huggingface.co/${repo}/resolve/${revision}/${path}`;
 }

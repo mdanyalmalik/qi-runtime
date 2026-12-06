@@ -6,7 +6,7 @@ import { asrGraphs, asrModelFiles, type AsrModelSpec, type AsrPipeline } from '.
 import type { ArtifactFile } from '../../catalogue/models';
 import { getGpuDevice } from '../../device/gpu';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
-import { RuntimeError } from '../contract';
+import { RuntimeError, type PipelineOptions } from '../contract';
 import type { ByteSource } from '../onnx/external-weights';
 import { createGraphSession } from '../onnx/onnx-adapter';
 import { getOrt } from '../onnx/ort-env';
@@ -20,6 +20,11 @@ export interface TranscriptionRequest {
   audio: Float32Array;
   /** A language code from the model's list, or 'auto' (the default) to detect it where the model can. */
   language?: string;
+  /**
+   * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
+   * runtime untouched; pipelines ignore options they don't know.
+   */
+  pipelineOptions?: PipelineOptions;
 }
 
 export interface TranscriptionResult {
@@ -57,7 +62,11 @@ export class AsrEngine {
     return this.loaded?.model.id ?? null;
   }
 
-  async load(model: AsrModelSpec, files: AsrFileSource, processor: 'gpu' | 'cpu' = 'gpu'): Promise<{ sessionMs: number }> {
+  /** Pipeline-specific options the loaded model was loaded with (RuntimeClient.load's `options`). */
+  loadOptions: PipelineOptions = {};
+
+  async load(model: AsrModelSpec, files: AsrFileSource, processor: 'gpu' | 'cpu' = 'gpu', options: PipelineOptions = {}): Promise<{ sessionMs: number }> {
+    this.loadOptions = options;
     await this.unload();
     const start = performance.now();
     let device: GPUDevice | null = null;

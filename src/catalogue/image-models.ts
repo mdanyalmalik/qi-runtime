@@ -4,6 +4,8 @@
 // (src/runtime/image); the others are previews (placeholder images) until they do.
 
 import { NOT_UPLOADED, OWN_EXPORTS, type ArtifactFile, type Precision } from './models';
+import { DEV } from '../config/env';
+import { findRegistered } from './registry';
 
 /** An input besides the prompt, shown under Settings. */
 export type ImageInput =
@@ -299,7 +301,7 @@ const NEGATIVE: ImageInput = {
 };
 const square = (sizes: number[]) => sizes.map((s) => ({ value: `${s}x${s}`, label: `${s} × ${s}` }));
 
-const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
+export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   // Under 1B parameters, small enough to run anywhere (2026-10-15): our own exports (tools/export/export_sd.py,
   // export_amused.py), float16 weights with float32 inputs and outputs.
   {
@@ -2824,10 +2826,10 @@ const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
 ];
 
 /** The image models, without the development-only ones in production builds. */
-export const IMAGE_MODELS: readonly ImageModelSpec[] = ALL_IMAGE_MODELS.filter((m) => !m.devOnly || import.meta.env.DEV);
+export const IMAGE_MODELS: readonly ImageModelSpec[] = ALL_IMAGE_MODELS.filter((m) => !m.devOnly || DEV);
 
 export function findImageModel(id: string): ImageModelSpec | undefined {
-  return IMAGE_MODELS.find((m) => m.id === id);
+  return IMAGE_MODELS.find((m) => m.id === id) ?? findRegistered('image', id);
 }
 
 /** A model that runs in the app (not a preview). */

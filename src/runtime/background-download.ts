@@ -9,8 +9,14 @@ import { isMobileDevice } from '../device/mobile';
 import { simulation } from '../device/simulation';
 import { BACKGROUND_CACHE } from '../store/fetch-artifact';
 import type { DownloadPlan } from './worker/protocol';
+import type { RuntimeOptions } from './options';
 
-const SERVICE_WORKER = `${import.meta.env.BASE_URL}background-download-sw.js`;
+/** The service worker to use (RuntimeOptions.backgroundDownloads); background downloads are off without one. */
+let serviceWorker: RuntimeOptions['backgroundDownloads'] | undefined;
+
+export function configureBackgroundDownloads(options: RuntimeOptions['backgroundDownloads']): void {
+  serviceWorker = options;
+}
 /** Free space to leave beyond the files (each is later moved into the model store, briefly needing room twice). */
 const SPACE_MARGIN_BYTES = 512 * 1024 * 1024;
 const READY_TIMEOUT_MS = 10_000;
@@ -43,6 +49,7 @@ type BackgroundFetchManager = {
  */
 export function backgroundDownloadsSupported(): boolean {
   return (
+    serviceWorker !== undefined &&
     typeof window !== 'undefined' &&
     isMobileDevice() &&
     isAndroidChrome() &&
@@ -71,7 +78,7 @@ let registration: Promise<ServiceWorkerRegistration | null> | null = null;
 export function backgroundRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (!backgroundDownloadsSupported()) return Promise.resolve(null);
   registration ??= navigator.serviceWorker
-    .register(SERVICE_WORKER, { scope: import.meta.env.BASE_URL })
+    .register(serviceWorker!.serviceWorkerUrl, { scope: serviceWorker!.scope })
     // `ready` never settles if the worker can't activate: give up after a while (downloads then run in the page).
     .then(() => Promise.race([navigator.serviceWorker.ready, new Promise<null>((resolve) => setTimeout(() => resolve(null), READY_TIMEOUT_MS))]))
     .catch(() => null);
@@ -141,7 +148,7 @@ export async function downloadInBackground(
       (await manager.fetch(
         idFor(modelId),
         files.map((f) => f.url),
-        { title, downloadTotal: total, icons: [{ src: `${import.meta.env.BASE_URL}apple-touch-icon.png`, sizes: '180x180', type: 'image/png' }] },
+        { title, downloadTotal: total, icons: serviceWorker?.iconUrl ? [{ src: serviceWorker.iconUrl, sizes: '180x180', type: 'image/png' }] : [] },
       ));
   } catch {
     // Refused (no space, notifications blocked by policy, …): the page downloads it instead.

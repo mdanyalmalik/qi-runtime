@@ -23,7 +23,7 @@ import type { InferenceSession, Tensor } from 'onnxruntime-web/webgpu';
 import type { ArtifactFile } from '../../catalogue/models';
 import { speechGraphs, speechModelFiles, type SpeechModelSpec, type SpeechPipeline, type SpeechSettings } from '../../catalogue/speech-models';
 import { getGpuDevice } from '../../device/gpu';
-import { RuntimeError } from '../contract';
+import { RuntimeError, type PipelineOptions } from '../contract';
 import type { ByteSource } from '../onnx/external-weights';
 import { createGraphSession } from '../onnx/onnx-adapter';
 import { getOrt } from '../onnx/ort-env';
@@ -48,6 +48,11 @@ import { chunkText, prepareText, textIds } from './supertonic-text';
 export interface SpeechGenerationRequest {
   text: string;
   settings: SpeechSettings;
+  /**
+   * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
+   * runtime untouched; pipelines ignore options they don't know.
+   */
+  pipelineOptions?: PipelineOptions;
 }
 
 export interface SpeechGenerationProgress {
@@ -92,7 +97,11 @@ export class SpeechEngine {
     return this.loaded?.model.id ?? null;
   }
 
-  async load(model: SpeechModelSpec, files: SpeechFileSource, processor: 'gpu' | 'cpu' = 'gpu'): Promise<{ sessionMs: number }> {
+  /** Pipeline-specific options the loaded model was loaded with (RuntimeClient.load's `options`). */
+  loadOptions: PipelineOptions = {};
+
+  async load(model: SpeechModelSpec, files: SpeechFileSource, processor: 'gpu' | 'cpu' = 'gpu', options: PipelineOptions = {}): Promise<{ sessionMs: number }> {
+    this.loadOptions = options;
     await this.unload();
     const start = performance.now();
     const loaded: Loaded = { model, pipeline: model.pipeline, sessions: new Map(), files, json: new Map(), cache: new Map() };

@@ -33,6 +33,7 @@
 
 import { getGpuAdapter, getGpuDevice } from './gpu';
 import { simulation } from './simulation';
+import { DEV } from '../config/env';
 
 export interface DeviceTestResult {
   /** 2 adds matvecGBps, stepUs, rounds and spread. */
@@ -682,8 +683,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let lost = false;
   void device.lost.then(() => (lost = true));
   // Development: each step's timings, for working out when the system runs short (see info/devlog.md).
-  const log = import.meta.env.DEV ? (globalThis as { __memoryCheckLog?: object[] }).__memoryCheckLog : undefined;
-  const keepGoing = import.meta.env.DEV && (globalThis as { __memoryCheckNoStop?: boolean }).__memoryCheckNoStop === true;
+  const log = DEV ? (globalThis as { __memoryCheckLog?: object[] }).__memoryCheckLog : undefined;
+  const keepGoing = DEV && (globalThis as { __memoryCheckNoStop?: boolean }).__memoryCheckNoStop === true;
   try {
     while (heldBytes < target) {
       // Buffer sizes must be multiples of 4 bytes; one buffer is bound whole, so within the binding limit.

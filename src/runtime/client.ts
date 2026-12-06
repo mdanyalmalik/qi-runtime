@@ -14,22 +14,26 @@
 import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep, MemoryCheck } from '../device/device-test';
 import { modelName, modelWeightBytes } from '../catalogue/index';
 import { simulation, workerName } from '../device/simulation';
-import { backgroundDownloadsSupported, backgroundRegistration, downloadInBackground } from './background-download';
+import { backgroundDownloadsSupported, backgroundRegistration, configureBackgroundDownloads, downloadInBackground } from './background-download';
+import { addRegistrations, type ModelRegistration } from '../catalogue/registry';
+import { validateModels } from '../catalogue/validate';
+import { configureDatabase, DEFAULT_DATABASE, DEFAULT_MODELS_FOLDER } from '../store/db';
+import type { RuntimeOptions } from './options';
+import { TASK_STEPS, type TaskHandle, type TaskName, type TaskProgress, type TaskRequest, type TaskResult } from './tasks';
 import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
-import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult } from './contract';
+import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult, type PipelineOptions } from './contract';
 import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
 import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
 import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
-import type { CheckResult, DebugFault, DebugScore, RuntimeStatus, StorageReport, WorkerEvent, WorkerRequest, WorkerResults } from './worker/protocol';
+import type { CheckResult, DebugFault, DebugScore, RuntimeStatus, StorageReport, WorkerConfig, WorkerEvent, WorkerRequest, WorkerResults } from './worker/protocol';
+import { DEV } from '../config/env';
 
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (err: RuntimeError) => void;
-  onDelta?: (text: string) => void;
+  /** Progress of a task (tasks.ts). */
+  onTaskProgress?: (progress: unknown) => void;
   onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void;
-  onImageProgress?: (progress: ImageGenerationProgress) => void;
-  onSpeechProgress?: (progress: SpeechGenerationProgress) => void;
-  onTranscriptionProgress?: (text: string) => void;
   onMemoryStep?: (heldBytes: number, nextBytes: number) => void;
 };
 
@@ -43,10 +47,7 @@ export type Measurement =
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-export interface GenerationHandle {
-  result: Promise<GenerationResult>;
-  cancel(): void;
-}
+export type GenerationHandle = TaskHandle<GenerationResult>;
 
 const IDLE: RuntimeStatus = { state: 'idle', modelId: null };
 
@@ -56,7 +57,7 @@ const IDLE: RuntimeStatus = { state: 'idle', modelId: null };
  * on this script's own file, whose name changes whenever the worker's or ONNX Runtime's does (it holds their names).
  */
 async function appUpdated(): Promise<boolean> {
-  if (import.meta.env.DEV) return false;
+  if (DEV) return false;
   try {
     const response = await fetch(import.meta.url, { method: 'HEAD', cache: 'no-store' });
     return response.status === 404;
@@ -104,6 +105,8 @@ export class RuntimeClient {
    * person's choice, recommend/memory-evidence.ts); unset, models load whole.
    */
   streamingPlanner: ((modelId: string) => { cacheBytes: number } | null) | null = null;
+  /** The pipeline options of the last successful load (RuntimeClient.load's `options.options`). */
+  private loadedOptions: PipelineOptions = {};
   /** Stops a background download (see background-download.ts) when the load is cancelled. */
   private backgroundAbort: AbortController | null = null;
   /** The person left the page while this model was loading (see resumeAfterLeaving). */
@@ -113,7 +116,26 @@ export class RuntimeClient {
   private wakeLock: { release(): Promise<void> } | null = null;
   private wakeLockPending = false;
 
-  constructor() {
+  /** What every worker is told first (see RuntimeOptions); registered models are added to it. */
+  private readonly config: WorkerConfig;
+  private readonly workerUrl: string | URL | undefined;
+
+  /**
+   * Starts the runtime's worker. `options.models` are checked first: an invalid spec throws a ModelSpecError that
+   * names the field.
+   */
+  constructor(options: RuntimeOptions = {}) {
+    const models = validateModels(options.models ?? []);
+    addRegistrations(models);
+    this.config = {
+      database: options.database ?? DEFAULT_DATABASE,
+      modelsFolder: options.modelsFolder ?? DEFAULT_MODELS_FOLDER,
+      models,
+      removeUnlistedFiles: options.removeUnlistedFiles ?? true,
+    };
+    this.workerUrl = options.workerUrl;
+    configureDatabase(this.config.database);
+    configureBackgroundDownloads(options.backgroundDownloads);
     const leftovers = this.breadcrumbs.takeLeftovers();
     this.crashes = leftovers.filter(killedForMemory);
     this.worker = this.spawn();
@@ -224,6 +246,19 @@ export class RuntimeClient {
     return () => this.listeners.delete(listener);
   };
 
+  /**
+   * Adds models to the catalogues after start-up (each `{ task, spec }`, checked as RuntimeOptions.models). Prefer
+   * RuntimeOptions.models: files of a model registered only after the store started may have been deleted as unused.
+   */
+  registerModels(models: readonly unknown[]): void {
+    const checked: ModelRegistration[] = validateModels(models);
+    addRegistrations(checked);
+    const ids = new Set(checked.map((m) => m.spec.id));
+    this.config.models = [...this.config.models.filter((m) => !ids.has(m.spec.id)), ...checked];
+    if (!this.dead) this.worker.postMessage({ kind: 'register-models', models: checked } satisfies WorkerRequest);
+    for (const l of this.listeners) l();
+  }
+
   check(modelId: string): Promise<CheckResult> {
     return this.request<'check'>({ kind: 'check', modelId });
   }
@@ -233,17 +268,20 @@ export class RuntimeClient {
    * comparing and testing; such loads and their replies aren't recorded as
    * measurements.
    */
-  load(modelId: string, options: { artifact?: string } = {}): Promise<LoadResult> {
+  load(modelId: string, options: { artifact?: string; options?: PipelineOptions } = {}): Promise<LoadResult> {
     const loaded = this.status.load;
     const streamExperts = this.streamingPlanner?.(modelId) ?? undefined;
+    const pipelineOptions = options.options ?? {};
     const alreadyLoaded =
       this.status.state === 'ready' &&
       loaded?.modelId === modelId &&
       (!options.artifact || loaded.artifactId === options.artifact) &&
-      !loaded.streamedExperts === !streamExperts;
+      !loaded.streamedExperts === !streamExperts &&
+      JSON.stringify(this.loadedOptions) === JSON.stringify(pipelineOptions);
     if (this.status.needsRestart || (this.ranModel && !alreadyLoaded && this.idle())) this.restart();
     this.requestPersistence();
-    const attempt = () => this.request<'load'>({ kind: 'load', modelId, artifact: options.artifact, streamExperts });
+    const attempt = () =>
+      this.request<'load'>({ kind: 'load', modelId, artifact: options.artifact, streamExperts, ...(options.options && { options: options.options }) });
     this.leftDuringLoad = typeof document !== 'undefined' && document.visibilityState === 'hidden' ? modelId : null;
     const run = async () => {
       if (!options.artifact && !alreadyLoaded) await this.downloadAheadInBackground(modelId);
@@ -277,6 +315,7 @@ export class RuntimeClient {
     });
     promise.then(
       (result) => {
+        this.loadedOptions = pipelineOptions;
         if (!result.engineOverride) this.measure({ kind: 'load', modelId, ok: true, result });
       },
       (err: unknown) => {
@@ -295,7 +334,7 @@ export class RuntimeClient {
 
   /** Runs the quick GPU test in the worker. */
   runDeviceTest(onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void): Promise<DeviceTestResult> {
-    return this.track('benchmark', undefined, this.request<'device-test'>({ kind: 'device-test' }, undefined, onProgress));
+    return this.track('benchmark', undefined, this.request<'device-test'>({ kind: 'device-test' }, onProgress));
   }
 
   /**
@@ -322,7 +361,7 @@ export class RuntimeClient {
   /** Development: teacher-forced logits of the loaded model (see DebugScore). */
   debugScore(promptIds: number[], continuation: number[], ids: number[][]): Promise<DebugScore> {
     // The worker only answers this in development builds.
-    if (!import.meta.env.DEV) return Promise.reject(new Error('debugScore is only available in development'));
+    if (!DEV) return Promise.reject(new Error('debugScore is only available in development'));
     return this.request<'debug-score'>({ kind: 'debug-score', promptIds, continuation, ids });
   }
 
@@ -400,12 +439,33 @@ export class RuntimeClient {
     }
   }
 
+  /**
+   * Runs a task of tasks.ts on the loaded model: one way to send any request, with its progress and a Cancel. The
+   * methods below (generate, generateImage, generateSpeech, transcribe) are this with their task's name.
+   */
+  run<K extends TaskName>(task: K, request: TaskRequest<K>, onProgress?: (progress: TaskProgress<K>) => void): TaskHandle<TaskResult<K>> {
+    const requestId = this.nextId++;
+    const result = this.track(
+      TASK_STEPS[task] ?? 'reply',
+      this.status.modelId ?? undefined,
+      new Promise<TaskResult<K>>((resolve, reject) => {
+        this.pending.set(requestId, {
+          resolve: resolve as (v: unknown) => void,
+          reject,
+          onTaskProgress: onProgress as ((progress: unknown) => void) | undefined,
+        });
+        // Request data is copied, not transferred: callers keep their buffers (live transcription sends audio again).
+        this.post({ kind: 'run', requestId, task, request });
+      }),
+    );
+    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+  }
+
   generate(request: GenerationRequest, onDelta: (text: string) => void): GenerationHandle {
-    const requestId = this.nextId;
     const loaded = this.status.load;
-    const result = this.track('reply', loaded?.modelId, this.request<'generate'>({ kind: 'generate', request }, onDelta));
+    const handle = this.run('chat.generate', request, onDelta);
     if (loaded && !loaded.engineOverride) {
-      result.then(
+      handle.result.then(
         (r) =>
           this.measure({
             kind: 'reply',
@@ -420,7 +480,7 @@ export class RuntimeClient {
         },
       );
     }
-    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+    return handle;
   }
 
   /** An image from the loaded image model; `onProgress` reports each step (with a preview on several-step runs). */
@@ -428,18 +488,10 @@ export class RuntimeClient {
     request: ImageGenerationRequest,
     onProgress: (progress: ImageGenerationProgress) => void,
   ): { result: Promise<ImageGenerationResult>; cancel: () => void } {
-    const requestId = this.nextId++;
-    const result = this.track(
-      'image',
-      this.status.modelId ?? undefined,
-      new Promise<ImageGenerationResult>((resolve, reject) => {
-        this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onImageProgress: onProgress });
-        this.post({ kind: 'generate-image', requestId, request });
-      }),
-    );
     const modelId = this.status.modelId;
+    const handle = this.run('image.generate', request, onProgress);
     if (modelId) {
-      result.then(
+      handle.result.then(
         () => this.measure({ kind: 'image', modelId, settings: request.settings, ok: true }),
         (err: unknown) => {
           const code = err instanceof RuntimeError ? err.code : 'generation-failed';
@@ -447,7 +499,7 @@ export class RuntimeClient {
         },
       );
     }
-    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+    return handle;
   }
 
   /** Speech from the loaded speech model; `onProgress` hands over the audio a chunk of text at a time. */
@@ -455,16 +507,7 @@ export class RuntimeClient {
     request: SpeechGenerationRequest,
     onProgress: (progress: SpeechGenerationProgress) => void,
   ): { result: Promise<SpeechGenerationResult>; cancel: () => void } {
-    const requestId = this.nextId++;
-    const result = this.track(
-      'speech',
-      this.status.modelId ?? undefined,
-      new Promise<SpeechGenerationResult>((resolve, reject) => {
-        this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onSpeechProgress: onProgress });
-        this.post({ kind: 'generate-speech', requestId, request });
-      }),
-    );
-    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+    return this.run('speech.generate', request, onProgress);
   }
 
   /**
@@ -472,17 +515,7 @@ export class RuntimeClient {
    * `onText` gets the text so far on long audio.
    */
   transcribe(request: TranscriptionRequest, onText?: (text: string) => void): { result: Promise<TranscriptionResult>; cancel: () => void } {
-    const requestId = this.nextId++;
-    const result = this.track(
-      'transcribe',
-      this.status.modelId ?? undefined,
-      new Promise<TranscriptionResult>((resolve, reject) => {
-        this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onTranscriptionProgress: onText });
-        // The audio is copied, not transferred: callers keep their buffer (live transcription sends it again).
-        this.post({ kind: 'transcribe', requestId, request });
-      }),
-    );
-    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+    return this.run('speech.transcribe', request, onText);
   }
 
   /** Drops the cached state of the last reply, so the next request starts from scratch. */
@@ -523,11 +556,15 @@ export class RuntimeClient {
 
   /** Development only: simulates a failure in the worker to exercise recovery. */
   debugFault(fault: DebugFault): void {
-    if (import.meta.env.DEV) this.post({ kind: 'debug-fault', fault });
+    if (DEV) this.post({ kind: 'debug-fault', fault });
   }
 
   private spawn(): Worker {
-    const worker = new Worker(new URL('./worker/runtime.worker.ts', import.meta.url), { type: 'module', name: workerName() });
+    const worker = this.workerUrl
+      ? new Worker(this.workerUrl, { type: 'module', name: workerName() })
+      : new Worker(new URL('./worker/runtime.worker.ts', import.meta.url), { type: 'module', name: workerName() });
+    // First, before anything else: which database, and the registered models (a new worker knows only the built-ins).
+    worker.postMessage({ kind: 'configure', config: this.config } satisfies WorkerRequest);
     worker.onmessage = (e: MessageEvent<WorkerEvent>) => {
       if (worker !== this.worker) return;
       this.lastHeard = Date.now();
@@ -563,12 +600,11 @@ export class RuntimeClient {
 
   private request<K extends keyof WorkerResults>(
     msg: DistributiveOmit<Extract<WorkerRequest, { kind: K }>, 'requestId'>,
-    onDelta?: (text: string) => void,
     onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void,
   ): Promise<WorkerResults[K]> {
     const requestId = this.nextId++;
     return new Promise<WorkerResults[K]>((resolve, reject) => {
-      this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onDelta, onProgress });
+      this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onProgress });
       this.post({ ...msg, requestId } as WorkerRequest);
     });
   }
@@ -592,17 +628,8 @@ export class RuntimeClient {
       case 'storage':
         this.setStorage(event.report);
         return;
-      case 'delta':
-        this.pending.get(event.requestId)?.onDelta?.(event.text);
-        return;
-      case 'image-progress':
-        this.pending.get(event.requestId)?.onImageProgress?.(event.progress);
-        return;
-      case 'speech-progress':
-        this.pending.get(event.requestId)?.onSpeechProgress?.(event.progress);
-        return;
-      case 'transcription-progress':
-        this.pending.get(event.requestId)?.onTranscriptionProgress?.(event.text);
+      case 'task-progress':
+        this.pending.get(event.requestId)?.onTaskProgress?.(event.progress);
         return;
       case 'device-test-progress':
         this.pending.get(event.requestId)?.onProgress?.(event.step, event.sofar);
@@ -617,7 +644,7 @@ export class RuntimeClient {
       case 'simulated-kill':
         // As a mobile OS ends a tab that uses too much memory: no clean-up, the page starts again. Nothing more from
         // the worker is handled (a real kill runs no more code; a late result would clear the step's breadcrumb).
-        if (!import.meta.env.DEV) return;
+        if (!DEV) return;
         this.breadcrumbs.freeze();
         this.worker.terminate();
         this.onEvent = () => {};
@@ -656,9 +683,12 @@ export class RuntimeClient {
 
 let shared: RuntimeClient | null = null;
 
-/** The app's single runtime client, created on first use. */
-export function getRuntimeClient(): RuntimeClient {
-  shared ??= new RuntimeClient();
+/**
+ * The page's shared runtime client, created on first use with `options` (later calls' options are ignored: create
+ * the client with them before anything else uses it).
+ */
+export function getRuntimeClient(options?: RuntimeOptions): RuntimeClient {
+  shared ??= new RuntimeClient(options);
   return shared;
 }
 

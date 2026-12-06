@@ -60,7 +60,11 @@ export type RuntimeErrorCode =
   /** The runtime's own files (e.g. ONNX Runtime's WebAssembly) couldn't be fetched from the app's server. */
   | 'runtime-files-unavailable'
   /** A newer version of the app was published since this page loaded; its runtime files are gone, so it must reload. */
-  | 'app-updated';
+  | 'app-updated'
+  /** A request for a task the runtime has no handler for (see tasks.ts). */
+  | 'unknown-task'
+  /** A registered model spec is invalid (see catalogue/validate.ts). */
+  | 'invalid-model-spec';
 
 export interface RuntimeErrorInfo {
   code: RuntimeErrorCode;
@@ -149,7 +153,15 @@ export interface GenerationOptions {
 export interface GenerationRequest {
   turns: ChatTurn[];
   options: GenerationOptions;
+  /**
+   * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
+   * runtime untouched; pipelines ignore options they don't know.
+   */
+  pipelineOptions?: PipelineOptions;
 }
+
+/** Pipeline-specific options of a request or a load (see GenerationRequest.pipelineOptions). Structured-cloneable values. */
+export type PipelineOptions = Record<string, unknown>;
 
 export type FinishReason = 'stop' | 'length' | 'cancelled';
 

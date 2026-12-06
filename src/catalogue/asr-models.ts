@@ -4,6 +4,8 @@
 
 import type { ModelLicense } from './image-models';
 import { NOT_UPLOADED, OWN_EXPORTS, type ArtifactFile, type Precision } from './models';
+import { DEV } from '../config/env';
+import { findRegistered } from './registry';
 
 /** One ONNX graph and the weight files beside it (named in the graph by their file names). */
 export interface AsrGraph {
@@ -482,12 +484,12 @@ const QWEN3_ASR_17B = qwen3Asr({
   lmData: file('lm/model.onnx.data', 984809472, '4515bfb2e853b12dedfba4dc887f31111a791e656b272478397af0f531260288'),
 });
 
-const ALL_ASR_MODELS: readonly AsrModelSpec[] = [QWEN3_ASR_06B, QWEN3_ASR_17B, PARAKEET_TDT_V3, MOONSHINE_TINY, MOONSHINE_SMALL, MOONSHINE_MEDIUM, WHISPER_TINY, WHISPER_BASE, WHISPER_SMALL, WHISPER_MEDIUM, WHISPER_LARGE_V3, WHISPER_TURBO];
+export const ALL_ASR_MODELS: readonly AsrModelSpec[] = [QWEN3_ASR_06B, QWEN3_ASR_17B, PARAKEET_TDT_V3, MOONSHINE_TINY, MOONSHINE_SMALL, MOONSHINE_MEDIUM, WHISPER_TINY, WHISPER_BASE, WHISPER_SMALL, WHISPER_MEDIUM, WHISPER_LARGE_V3, WHISPER_TURBO];
 
-export const ASR_MODELS: readonly AsrModelSpec[] = ALL_ASR_MODELS.filter((m) => !m.devOnly || import.meta.env.DEV);
+export const ASR_MODELS: readonly AsrModelSpec[] = ALL_ASR_MODELS.filter((m) => !m.devOnly || DEV);
 
 export function findAsrModel(id: string): AsrModelSpec | undefined {
-  return ASR_MODELS.find((m) => m.id === id);
+  return ASR_MODELS.find((m) => m.id === id) ?? findRegistered('transcribe', id);
 }
 
 /** Every file of a model, smallest first. */

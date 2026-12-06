@@ -24,6 +24,7 @@
 // The budget applies to the app's GPU device (the ONNX engine and the device
 // check). The page passes the profile to the runtime worker in the worker's name.
 
+import { DEV } from '../config/env';
 export interface Simulation {
   text: string;
   mobile: boolean;
@@ -83,7 +84,7 @@ let current: Simulation | null | undefined;
 export function simulation(): Simulation | null {
   if (current !== undefined) return current;
   current = null;
-  if (!import.meta.env.DEV) return current;
+  if (!DEV) return current;
   const fromPage = new URLSearchParams(globalThis.location?.search ?? '').get('sim');
   const workerName = (globalThis as { name?: string }).name ?? '';
   const text = fromPage ?? (workerName.startsWith(WORKER_NAME_PREFIX) ? workerName.slice(WORKER_NAME_PREFIX.length) : null);

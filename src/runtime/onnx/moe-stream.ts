@@ -18,6 +18,7 @@ import type { ByteSource } from './external-weights';
 import { halfBits, route, slotGroups, type RoutingSettings } from './moe-route';
 import { elemTypeOf, intAttributeOf, qmoeModel, type MoeLayer, type MoeSplit, type ValueType } from './moe-split';
 import type { getOrt } from './ort-env';
+import { DEV } from '../../config/env';
 
 type Ort = ReturnType<typeof getOrt>;
 
@@ -79,7 +80,7 @@ export async function createStreamedSession(options: StreamOptions): Promise<Str
   }
   const session = new StreamedSession(options, segments, types);
   // Development: the cache's statistics, for tests (read in the worker).
-  if (import.meta.env.DEV) (globalThis as { __quickInfStream?: StreamedSession }).__quickInfStream = session;
+  if (DEV) (globalThis as { __quickInfStream?: StreamedSession }).__quickInfStream = session;
   return session;
 }
 
@@ -282,7 +283,7 @@ class ExpertCache {
     const first = layer.tensors[0];
     const key = first?.location ? `${first.location}@${first.offset}:${expert}` : `${layerIndex}:${expert}`;
     // Development: the order experts are asked for, to study cache policies (bench.html with stream).
-    if (import.meta.env.DEV) (globalThis as { __quickInfStreamTrace?: string[] }).__quickInfStreamTrace?.push(key);
+    if (DEV) (globalThis as { __quickInfStreamTrace?: string[] }).__quickInfStreamTrace?.push(key);
     let entry = this.entries.get(key);
     if (entry) {
       this.entries.delete(key);

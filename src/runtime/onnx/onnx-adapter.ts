@@ -44,6 +44,7 @@ import {
   type GenerationResult,
   type LoadedArtifacts,
   type LoadProgress,
+  type PipelineOptions,
   type RuntimeAdapter,
 } from '../contract';
 import { applyRepetitionPenalty, createRng, sampleToken } from '../sampling';
@@ -78,6 +79,7 @@ import { prefillChunkTokens } from './limits';
 import { opsetImports, splitMoe } from './moe-split';
 import { createStreamedSession, type StreamedSession } from './moe-stream';
 import { getOrt, loadOrt, type Ort } from './ort-env';
+import { DEV } from '../../config/env';
 
 /** What the adapter needs of a model session: an ONNX Runtime session, or streamed experts' (moe-stream.ts). */
 type ModelSession = Pick<InferenceSession, 'inputMetadata' | 'run' | 'release'> | StreamedSession;
@@ -211,6 +213,8 @@ const FIXED_GRAPHS = 1 << 20;
 
 /** Load options, for diagnostics experiments; the app uses the defaults. */
 export interface LoadOptions {
+  /** Pipeline-specific options from RuntimeClient.load (none are read by the chat adapter yet). */
+  pipeline?: PipelineOptions;
   /** Not used: an ONNX session can't be stopped part-way; the worker cancels between steps. */
   signal?: AbortSignal;
   /** Extra ONNX Runtime session options. */
@@ -291,6 +295,11 @@ export class OnnxWebGpuAdapter implements RuntimeAdapter {
   private staticEpoch = 0;
 
   constructor(private readonly events: AdapterEvents = {}) {}
+
+  /** The loaded chat model's id, or null. */
+  get modelId(): string | null {
+    return this.loaded?.model.id ?? null;
+  }
 
   async load(
     model: ModelSpec,
@@ -636,7 +645,7 @@ export class OnnxWebGpuAdapter implements RuntimeAdapter {
             }
             const sampleStart = performance.now();
             // Development: each sampled row's top-1 minus top-2 logit, to tell near ties from errors (bench &full=1).
-            const margins = import.meta.env.DEV ? (globalThis as { __quickInfMargins?: number[] }).__quickInfMargins : undefined;
+            const margins = DEV ? (globalThis as { __quickInfMargins?: number[] }).__quickInfMargins : undefined;
             if (margins) {
               let first = -Infinity;
               let second = -Infinity;
@@ -1532,7 +1541,7 @@ const BUFFER_STORAGE = 0x80;
 const MAP_MODE_READ = 0x1;
 
 /** Dispatches ONNX Runtime encodes before ending a compute pass and submitting (overridable with ?dispatches= in development). */
-const PENDING_DISPATCHES = (import.meta.env.DEV && Number(new URLSearchParams(globalThis.location?.search ?? '').get('dispatches'))) || 256;
+const PENDING_DISPATCHES = (DEV && Number(new URLSearchParams(globalThis.location?.search ?? '').get('dispatches'))) || 256;
 
 /** Positions of the static store made at load, for the check run there. */
 const VALIDATION_LENGTH = 64;
@@ -1674,7 +1683,7 @@ type KvCache = Tensor[];
  * (phase name → [count, total ms]).
  */
 function profilePhase(phase: string, start: number): void {
-  if (!import.meta.env.DEV) return;
+  if (!DEV) return;
   const profile = (globalThis as { __quickInfProfile?: Record<string, [number, number]> }).__quickInfProfile;
   if (!profile) return;
   const entry = (profile[phase] ??= [0, 0]);

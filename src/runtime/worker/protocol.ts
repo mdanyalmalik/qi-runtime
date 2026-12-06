@@ -1,16 +1,15 @@
-import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from '../image/image-engine';
-import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from '../speech/speech-engine';
-import type { TranscriptionRequest, TranscriptionResult } from '../asr/asr-engine';
-// Messages between the main thread (RuntimeClient) and the inference worker.
+// Messages between the main thread (RuntimeClient) and the inference worker. Requests to a loaded model travel as
+// 'run' with a task name from tasks.ts, so a new task needs no new message here.
+
+import type { ModelRegistration } from '../../catalogue/registry';
 
 import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep, MemoryCheck } from '../../device/device-test';
 import type { DeviceReport } from '../../device/probe';
 import type { AdapterFault } from '../onnx/onnx-adapter';
 import type {
   CompatibilityReport,
-  GenerationRequest,
-  GenerationResult,
   LifecycleState,
+  PipelineOptions,
   LoadProgress,
   LoadResult,
   RuntimeErrorInfo,
@@ -68,18 +67,30 @@ export interface CheckResult {
   compatibility: CompatibilityReport;
 }
 
+/** What the client tells every worker it starts, before anything else (see RuntimeOptions in options.ts). */
+export interface WorkerConfig {
+  /** IndexedDB database for the runtime's records (downloaded files, measurements). */
+  database: string;
+  /** OPFS folder for the model files (RuntimeOptions.modelsFolder). */
+  modelsFolder: string;
+  /** Models registered by the application (already checked). */
+  models: ModelRegistration[];
+  /** Delete saved files no built-in or registered model uses when the store starts. */
+  removeUnlistedFiles: boolean;
+}
+
 export type WorkerRequest =
+  /** Always the first message to a new worker. */
+  | { kind: 'configure'; config: WorkerConfig }
+  /** More models registered after the worker started. */
+  | { kind: 'register-models'; models: ModelRegistration[] }
   | { kind: 'check'; requestId: number; modelId: string }
   /** `artifact`: development only, see RuntimeClient.load. */
   /** `streamExperts`: run a mixture-of-experts model with streamed experts and this much memory for them. */
-  | { kind: 'load'; requestId: number; modelId: string; artifact?: string; streamExperts?: { cacheBytes: number } }
-  | { kind: 'generate'; requestId: number; request: GenerationRequest }
-  /** An image from the loaded image model (see src/runtime/image). */
-  | { kind: 'generate-image'; requestId: number; request: ImageGenerationRequest }
-  /** Speech from the loaded speech model (see src/runtime/speech); audio arrives as `speech-progress` events. */
-  | { kind: 'generate-speech'; requestId: number; request: SpeechGenerationRequest }
-  /** Text from the loaded speech recognition model (see src/runtime/asr); text so far as `transcription-progress`. */
-  | { kind: 'transcribe'; requestId: number; request: TranscriptionRequest }
+  /** `options`: pipeline-specific load options, handed to the engine that loads the model. */
+  | { kind: 'load'; requestId: number; modelId: string; artifact?: string; streamExperts?: { cacheBytes: number }; options?: PipelineOptions }
+  /** A task of tasks.ts for the loaded model; its progress arrives as `task-progress` events. */
+  | { kind: 'run'; requestId: number; task: string; request: unknown }
   | { kind: 'cancel'; targetRequestId: number }
   | { kind: 'cancel-load' }
   | { kind: 'reset' }
@@ -102,10 +113,8 @@ export type DebugFault = AdapterFault | 'worker-crash';
 export interface WorkerResults {
   check: CheckResult;
   load: LoadResult;
-  generate: GenerationResult;
-  'generate-image': ImageGenerationResult;
-  'generate-speech': SpeechGenerationResult;
-  transcribe: TranscriptionResult;
+  /** The task's result (tasks.ts). */
+  run: unknown;
   unload: null;
   storage: StorageReport;
   'download-plan': DownloadPlan;
@@ -127,10 +136,8 @@ export type WorkerEvent =
   | { kind: 'status'; status: RuntimeStatus }
   /** Sent when saved models change (and once at startup). */
   | { kind: 'storage'; report: StorageReport }
-  | { kind: 'delta'; requestId: number; text: string }
-  | { kind: 'image-progress'; requestId: number; progress: ImageGenerationProgress }
-  | { kind: 'speech-progress'; requestId: number; progress: SpeechGenerationProgress }
-  | { kind: 'transcription-progress'; requestId: number; text: string }
+  /** Progress of a 'run' request (its task's progress type in tasks.ts). */
+  | { kind: 'task-progress'; requestId: number; progress: unknown }
   | { kind: 'device-test-progress'; requestId: number; step: DeviceTestStep; sofar: DeviceTestSoFar }
   /** The memory check holds `heldBytes` and is about to hold `nextBytes`. */
   | { kind: 'memory-check-progress'; requestId: number; heldBytes: number; nextBytes: number }

@@ -9,6 +9,7 @@
 // replayed chains guessed wrongly after their first token, cause not found.)
 
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
+import { DEV } from '../../config/env';
 
 type Ort = typeof import('onnxruntime-web');
 
@@ -151,7 +152,7 @@ export class EagleDrafter {
 
 /** Development timing (read by the bench page, as the adapter's phases). */
 function mark(phase: string, start: number): number {
-  if (!import.meta.env.DEV) return 0;
+  if (!DEV) return 0;
   const now = performance.now();
   const profile = (globalThis as { __quickInfProfile?: Record<string, [number, number]> }).__quickInfProfile;
   if (profile) {

@@ -29,7 +29,7 @@ import { getGpuDevice } from '../../device/gpu';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import { ClipTokenizer } from '../../tokenizer/clip-tokenizer';
 import { UnigramTokenizer } from '../../tokenizer/unigram-tokenizer';
-import { RuntimeError } from '../contract';
+import { RuntimeError, type PipelineOptions } from '../contract';
 import type { ByteSource } from '../onnx/external-weights';
 import { createGraphSession } from '../onnx/onnx-adapter';
 import { getOrt } from '../onnx/ort-env';
@@ -54,6 +54,11 @@ import {
 export interface ImageGenerationRequest {
   prompt: string;
   settings: ImageSettings;
+  /**
+   * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
+   * runtime untouched; pipelines ignore options they don't know.
+   */
+  pipelineOptions?: PipelineOptions;
 }
 
 export interface ImageGenerationProgress {
@@ -122,7 +127,11 @@ export class ImageEngine {
   }
 
   /** `processor` 'cpu': ONNX Runtime's WebAssembly engine instead of WebGPU (devices without a usable GPU). */
-  async load(model: ImageModelSpec, files: ImageFileSource, processor: 'gpu' | 'cpu' = 'gpu'): Promise<{ sessionMs: number }> {
+  /** Pipeline-specific options the loaded model was loaded with (RuntimeClient.load's `options`). */
+  loadOptions: PipelineOptions = {};
+
+  async load(model: ImageModelSpec, files: ImageFileSource, processor: 'gpu' | 'cpu' = 'gpu', options: PipelineOptions = {}): Promise<{ sessionMs: number }> {
+    this.loadOptions = options;
     await this.unload();
     const pipeline = model.pipeline!;
     const start = performance.now();

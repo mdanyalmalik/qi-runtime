@@ -24,6 +24,7 @@ import { dbDelete, dbGet, dbGetAll, dbPut } from './db';
 import type { ByteSource } from '../runtime/onnx/external-weights';
 import { ArtifactError, retryDelayMs, sha256Hex, streamArtifact } from './fetch-artifact';
 import { Sha256 } from './sha256';
+import { DEV } from '../config/env';
 
 export interface ArtifactRecord {
   /** OPFS path below `models/`, e.g. `HuggingFaceTB__SmolLM2-360M-Instruct/<revision>/onnx/model_q4f16.onnx`. */
@@ -59,7 +60,8 @@ interface SyncAccessHandle {
 }
 type WritableFileHandle = FileSystemFileHandle & { createSyncAccessHandle(): Promise<SyncAccessHandle> };
 
-const ROOT_DIR = 'models';
+/** The OPFS folder the website has always used (RuntimeOptions.modelsFolder); its locks keep their old names. */
+const LEGACY_FOLDER = 'models';
 /** Flush and record progress this often, bounding the work lost to a crash. */
 const CHECKPOINT_BYTES = 16 * 1024 * 1024;
 /** Automatic retries of a dropped or stalled download (each resumes where the last stopped). */
@@ -88,8 +90,18 @@ export class ModelStore {
   /**
    * @param listed The files to keep: record key (see artifactKey) → expected
    *   SHA-256. Anything else saved is deleted at start-up. Omit to keep everything.
+   * @param folder The OPFS folder for the files, one per runtime database (RuntimeOptions.modelsFolder): a store
+   *   treats files without a record in its database as abandoned, so two databases must never share a folder.
    */
-  constructor(private readonly listed?: ReadonlyMap<string, string>) {}
+  constructor(
+    private readonly listed?: ReadonlyMap<string, string>,
+    private readonly folder: string = LEGACY_FOLDER,
+  ) {}
+
+  /** Web Locks name for a model directory, shared by every tab and worker using this folder. */
+  private lockName(dir: string): string {
+    return this.folder === LEGACY_FOLDER ? `quick-inf:model:${dir}` : `qi-runtime:${this.folder}:${dir}`;
+  }
 
   /** Checks the browser supports the store, then repairs leftovers from earlier crashes. False if unusable. */
   init(): Promise<boolean> {
@@ -126,7 +138,7 @@ export class ModelStore {
     fn: () => Promise<T>,
     options: { signal?: AbortSignal; onWaiting?: () => void } = {},
   ): Promise<T> {
-    const name = lockName(modelDir(model));
+    const name = this.lockName(modelDir(model));
     let result: { value: T } | null = null;
     await navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
       if (lock) result = { value: await fn() };
@@ -144,7 +156,7 @@ export class ModelStore {
   /** Runs `fn` holding this model's lock if no other tab holds it; null if one does. */
   async ifUnlocked<T>(model: Model, fn: () => Promise<T>): Promise<T | null> {
     let result: { value: T } | null = null;
-    await navigator.locks.request(lockName(modelDir(model)), { ifAvailable: true }, async (lock) => {
+    await navigator.locks.request(this.lockName(modelDir(model)), { ifAvailable: true }, async (lock) => {
       if (lock) result = { value: await fn() };
     });
     return result ? (result as { value: T }).value : null;
@@ -153,7 +165,7 @@ export class ModelStore {
   /** Free space check before downloading `bytes`. */
   async ensureSpace(bytes: number): Promise<void> {
     // Development: test browsers can be given a larger quota than navigator.storage.estimate() reports.
-    if (import.meta.env.DEV && (globalThis as { __quickInfSkipSpaceCheck?: boolean }).__quickInfSkipSpaceCheck) return;
+    if (DEV && (globalThis as { __quickInfSkipSpaceCheck?: boolean }).__quickInfSkipSpaceCheck) return;
     const { quota, usage } = await navigator.storage.estimate();
     const free = reportedFreeBytes(quota, usage);
     if (free === null) return;
@@ -318,7 +330,7 @@ export class ModelStore {
   /** Deletes every saved file of this model revision. Fails if another tab is using them. */
   async deleteModel(model: Model): Promise<void> {
     const dir = modelDir(model);
-    const deleted = await navigator.locks.request(lockName(dir), { ifAvailable: true }, async (lock) => {
+    const deleted = await navigator.locks.request(this.lockName(dir), { ifAvailable: true }, async (lock) => {
       if (!lock) return false;
       // Records first: if this is interrupted, leftover files have no record and reconcile removes them.
       const records = await dbGetAll<ArtifactRecord>('artifacts');
@@ -352,7 +364,7 @@ export class ModelStore {
     const dirs = new Set([...records.map((r) => dirOfKey(r.key)), ...files.keys()].map(dirOfKey));
 
     for (const dir of dirs) {
-      await navigator.locks.request(lockName(dir), { ifAvailable: true }, async (lock) => {
+      await navigator.locks.request(this.lockName(dir), { ifAvailable: true }, async (lock) => {
         if (!lock) return;
         for (const record of records.filter((r) => dirOfKey(r.key) === dir)) {
           const size = files.get(record.key);
@@ -386,7 +398,7 @@ export class ModelStore {
     const listedDirs = new Set([...listed.keys()].map(dirOfKey));
 
     for (const dir of dirs) {
-      await navigator.locks.request(lockName(dir), { ifAvailable: true }, async (lock) => {
+      await navigator.locks.request(this.lockName(dir), { ifAvailable: true }, async (lock) => {
         if (!lock) return;
         if (!listedDirs.has(dir)) {
           // A whole revision no longer used: records first (see deleteModel), then the folder.
@@ -472,7 +484,7 @@ export class ModelStore {
 
   /** The directory at `models/<parts…>`, or null if it doesn't exist and `create` is false. */
   private async dir(parts: string[], create: boolean): Promise<FileSystemDirectoryHandle | null> {
-    let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(ROOT_DIR, { create: true });
+    let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(this.folder, { create: true });
     for (const part of parts) {
       try {
         dir = await dir.getDirectoryHandle(part, { create });
@@ -544,9 +556,6 @@ function dirOfKey(key: string): string {
   return key.split('/').slice(0, 2).join('/');
 }
 
-function lockName(dir: string): string {
-  return `quick-inf:model:${dir}`;
-}
 
 function newRecord(model: Model, file: ArtifactFile): ArtifactRecord {
   return {

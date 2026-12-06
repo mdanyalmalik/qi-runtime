@@ -4,6 +4,8 @@
 
 import type { ModelLicense } from './image-models';
 import { OWN_EXPORTS, type ArtifactFile, type Precision } from './models';
+import { DEV } from '../config/env';
+import { findRegistered } from './registry';
 
 /** One ONNX graph and the weight files beside it (named in the graph by their file names). */
 export interface SpeechGraph {
@@ -488,7 +490,7 @@ const SUPERTONIC_VOICES: [string, string, number, string][] = [
   ['M5', 'Male 5', 291469, 'dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2'],
 ];
 
-const ALL_SPEECH_MODELS: readonly SpeechModelSpec[] = [
+export const ALL_SPEECH_MODELS: readonly SpeechModelSpec[] = [
   {
     id: 'supertonic-3',
     name: 'Supertonic 3',
@@ -1204,10 +1206,10 @@ const ALL_SPEECH_MODELS: readonly SpeechModelSpec[] = [
   },
 ];
 
-export const SPEECH_MODELS: readonly SpeechModelSpec[] = ALL_SPEECH_MODELS.filter((m) => !m.devOnly || import.meta.env.DEV);
+export const SPEECH_MODELS: readonly SpeechModelSpec[] = ALL_SPEECH_MODELS.filter((m) => !m.devOnly || DEV);
 
 export function findSpeechModel(id: string): SpeechModelSpec | undefined {
-  return SPEECH_MODELS.find((m) => m.id === id);
+  return SPEECH_MODELS.find((m) => m.id === id) ?? findRegistered('speech', id);
 }
 
 /** Every file of a model, smallest first (voices and configs before graphs). */

@@ -22,6 +22,10 @@ import {
 import { findImageModel, IMAGE_MODELS, imageModelFiles, runsInApp, type ImageModelSpec } from '../../catalogue/image-models';
 import { findSpeechModel, SPEECH_MODELS, speechModelFiles, type SpeechModelSpec } from '../../catalogue/speech-models';
 import { ASR_MODELS, asrModelFiles, findAsrModel, type AsrModelSpec } from '../../catalogue/asr-models';
+import { addRegistrations, clearRegistrations, registeredModels, type ModelRegistration } from '../../catalogue/registry';
+import { configureDatabase } from '../../store/db';
+import { TASK_HANDLERS, type Engines, type EngineName } from './task-handlers';
+import type { TaskName } from '../tasks';
 import { measureMemory, runDeviceTest, type MemoryCheck } from '../../device/device-test';
 import { probeDevice } from '../../device/probe';
 import { ArtifactError, fetchArtifact, hasBackgroundDownload, verifySha256 } from '../../store/fetch-artifact';
@@ -33,6 +37,7 @@ import { browserSignals, chooseBuild } from '../onnx/ort-env';
 import { simulation } from '../../device/simulation';
 import {
   RuntimeError,
+  type PipelineOptions,
   type LoadProgress,
   type LoadResult,
   type RuntimeErrorCode,
@@ -49,10 +54,12 @@ import type {
   ModelStorage,
   RuntimeStatus,
   StorageReport,
+  WorkerConfig,
   WorkerEvent,
   WorkerRequest,
   WorkerResults,
 } from './protocol';
+import { DEV } from '../../config/env';
 
 const PROGRESS_INTERVAL_MS = 100;
 /** Speed estimates before this much data are too noisy to show. */
@@ -70,27 +77,73 @@ interface StoredModel {
 /** The one artifact of an image, speech or speech recognition model (its ONNX files). */
 const IMAGE_ARTIFACT = 'onnx';
 
-const STORED: StoredModel[] = [
-  ...catalogue.map((m) => ({
+/** A registered model as the store keeps it. */
+function storedRegistration(m: ModelRegistration): StoredModel[] {
+  switch (m.task) {
+    case 'chat':
+      return [chatStored(m.spec)];
+    case 'image':
+      return runsInApp(m.spec) ? [{ id: m.spec.id, source: m.spec.source!, files: imageModelFiles(m.spec), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m.spec) }] }] : [];
+    case 'speech':
+      return [{ id: m.spec.id, source: m.spec.source, files: speechModelFiles(m.spec), artifacts: [{ id: IMAGE_ARTIFACT, files: speechModelFiles(m.spec) }] }];
+    case 'transcribe':
+      return [{ id: m.spec.id, source: m.spec.source, files: asrModelFiles(m.spec), artifacts: [{ id: IMAGE_ARTIFACT, files: asrModelFiles(m.spec) }] }];
+  }
+}
+
+function chatStored(m: ModelSpec): StoredModel {
+  return {
     id: m.id,
     source: m.source,
     files: [m.tokenizer, ...m.artifacts.flatMap(onnxWeightFiles)],
     artifacts: m.artifacts.map((a) => ({ id: a.id, files: [m.tokenizer, ...onnxWeightFiles(a)] })),
-  })),
-  ...IMAGE_MODELS.flatMap((m) =>
-    runsInApp(m) ? [{ id: m.id, source: m.source!, files: imageModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m) }] }] : [],
-  ),
-  ...SPEECH_MODELS.map((m) => ({ id: m.id, source: m.source, files: speechModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: speechModelFiles(m) }] })),
-  ...ASR_MODELS.map((m) => ({ id: m.id, source: m.source, files: asrModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: asrModelFiles(m) }] })),
-];
+  };
+}
 
-// Every file the catalogues use, so the store can delete any they no longer do.
-const store = new ModelStore(new Map(STORED.flatMap((model) => model.files.map((file) => [artifactKey(model, file), file.sha256] as const))));
+let storedCache: StoredModel[] | null = null;
+
+/** Every model whose files the store keeps: the built-in catalogues' and the registered ones. */
+function storedModels(): StoredModel[] {
+  storedCache ??= [
+    ...catalogue.map(chatStored),
+    ...IMAGE_MODELS.flatMap((m) =>
+      runsInApp(m) ? [{ id: m.id, source: m.source!, files: imageModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m) }] }] : [],
+    ),
+    ...SPEECH_MODELS.map((m) => ({ id: m.id, source: m.source, files: speechModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: speechModelFiles(m) }] })),
+    ...ASR_MODELS.map((m) => ({ id: m.id, source: m.source, files: asrModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: asrModelFiles(m) }] })),
+    ...registeredModels().flatMap(storedRegistration),
+  ];
+  return storedCache;
+}
+
+/**
+ * The model store, made once the client has said which database and models to use (`configure`, always the
+ * worker's first message). Every file the models use is listed, so it can delete any no model uses (unless
+ * `removeUnlistedFiles` is off).
+ */
+let store!: ModelStore;
+let config: WorkerConfig | null = null;
+let markConfigured!: () => void;
+const configured = new Promise<void>((resolve) => (markConfigured = resolve));
+
+function configure(next: WorkerConfig): void {
+  if (config) return; // a worker is configured once; later registrations come as 'register-models'
+  config = next;
+  configureDatabase(next.database);
+  clearRegistrations();
+  addRegistrations(next.models);
+  storedCache = null;
+  const listed = new Map(storedModels().flatMap((model) => model.files.map((file) => [artifactKey(model, file), file.sha256] as const)));
+  store = new ModelStore(next.removeUnlistedFiles ? listed : undefined, next.modelsFolder);
+  markConfigured();
+}
+
 const events = { onFatal: (err: RuntimeError) => fail(status.modelId, err, true) };
 const adapter = new OnnxWebGpuAdapter(events);
 const imageEngine = new ImageEngine();
 const speechEngine = new SpeechEngine();
 const asrEngine = new AsrEngine();
+const engines: Engines = { chat: adapter, image: imageEngine, speech: speechEngine, transcribe: asrEngine };
 
 /** An image model that runs in the app (has files), or undefined. */
 function runnableImageModel(modelId: string): ImageModelSpec | undefined {
@@ -107,14 +160,22 @@ async function unloadAll(): Promise<void> {
 }
 
 // WebLLM (removed 2026-10-11) kept its downloads in its own OPFS folder: delete them.
-void (async () => {
+void configured.then(async () => {
   if (!(await store.init())) return;
   const root = await navigator.storage.getDirectory();
   await root.removeEntry('tvmjs-opfs-store', { recursive: true }).catch(() => {});
-})();
+});
 let status: RuntimeStatus = { state: 'idle', modelId: null };
-let loading: { modelId: string; artifactId?: string; streamed: boolean; promise: Promise<LoadResult>; abort: AbortController } | null = null;
+let loading: { modelId: string; artifactId?: string; streamed: boolean; options: PipelineOptions; promise: Promise<LoadResult>; abort: AbortController } | null = null;
+/** The pipeline options the loaded model was loaded with. */
+let loadedOptions: PipelineOptions = {};
+
+function sameOptions(a: PipelineOptions, b: PipelineOptions): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 let activeGeneration: number | null = null;
+/** The engine serving the running task (Cancel goes to it). */
+let activeEngine: EngineName | null = null;
 let lastProgressAt = 0;
 
 /** Reads the live status (avoids TypeScript keeping a narrowing across awaits). */
@@ -268,23 +329,28 @@ async function downloadPlan(modelId: string): Promise<DownloadPlan> {
 /** The streaming plan of the load in progress (one load runs at a time), from the page's memory limit. */
 let streamRequest: { cacheBytes: number } | undefined;
 
-async function load(modelId: string, artifactId?: string, streamExperts?: { cacheBytes: number }): Promise<LoadResult> {
+async function load(modelId: string, artifactId?: string, streamExperts?: { cacheBytes: number }, options: PipelineOptions = {}): Promise<LoadResult> {
   if (status.needsRestart && status.error) {
     throw new RuntimeError(status.error.code, status.error.message, status.error.retryable);
   }
   // The same build, run the same way (streamed experts or not).
-  const same = (r: LoadResult) => (!artifactId || r.artifactId === artifactId) && !r.streamedExperts === !streamExperts;
+  const same = (r: LoadResult) =>
+    (!artifactId || r.artifactId === artifactId) && !r.streamedExperts === !streamExperts && sameOptions(loadedOptions, options);
   if (status.state === 'ready' && status.modelId === modelId && status.load && same(status.load)) return status.load;
-  if (loading?.modelId === modelId && loading.artifactId === artifactId && loading.streamed === !!streamExperts) return loading.promise;
+  if (loading?.modelId === modelId && loading.artifactId === artifactId && loading.streamed === !!streamExperts && sameOptions(loading.options, options)) {
+    return loading.promise;
+  }
   if (activeGeneration !== null) throw new RuntimeError('busy', 'Stop the current response before loading a model.');
   if (loading) await cancelLoad();
 
   const abort = new AbortController();
   streamRequest = streamExperts;
-  const promise = doLoad(modelId, abort.signal, artifactId);
-  loading = { modelId, artifactId, streamed: !!streamExperts, promise, abort };
+  const promise = doLoad(modelId, abort.signal, artifactId, options);
+  loading = { modelId, artifactId, streamed: !!streamExperts, options, promise, abort };
   try {
-    return await promise;
+    const result = await promise;
+    loadedOptions = options;
+    return result;
   } finally {
     if (loading?.promise === promise) loading = null;
   }
@@ -298,26 +364,26 @@ async function cancelLoad(): Promise<void> {
   await current.promise.catch(() => {});
 }
 
-async function doLoad(modelId: string, signal: AbortSignal, artifactOverride?: string): Promise<LoadResult> {
+async function doLoad(modelId: string, signal: AbortSignal, artifactOverride?: string, options: PipelineOptions = {}): Promise<LoadResult> {
   try {
     const image = runnableImageModel(modelId);
     if (image) {
       setStatus({ state: 'checking', modelId, progress: { phase: 'checking' } });
-      const result = await loadImage(image, signal);
+      const result = await loadImage(image, signal, options);
       setStatus({ state: 'ready', modelId, load: result });
       return result;
     }
     const speech = findSpeechModel(modelId);
     if (speech) {
       setStatus({ state: 'checking', modelId, progress: { phase: 'checking' } });
-      const result = await loadSpeech(speech, signal);
+      const result = await loadSpeech(speech, signal, options);
       setStatus({ state: 'ready', modelId, load: result });
       return result;
     }
     const asr = findAsrModel(modelId);
     if (asr) {
       setStatus({ state: 'checking', modelId, progress: { phase: 'checking' } });
-      const result = await loadAsr(asr, signal);
+      const result = await loadAsr(asr, signal, options);
       setStatus({ state: 'ready', modelId, load: result });
       return result;
     }
@@ -328,7 +394,7 @@ async function doLoad(modelId: string, signal: AbortSignal, artifactOverride?: s
     const compatibility = checkCompatibility(model, device, { onlyArtifact: artifactOverride, cpuOnly: cpuOnly() });
     throwIfCancelled(signal);
     if (!compatibility.compatible || !compatibility.artifact) throw incompatible(compatibility);
-    let result = await loadArtifact(model, compatibility.artifact, signal, compatibility.processor ?? 'gpu');
+    let result = await loadArtifact(model, compatibility.artifact, signal, compatibility.processor ?? 'gpu', options);
     if (artifactOverride !== undefined) result = { ...result, engineOverride: true };
     setStatus({ state: 'ready', modelId, load: result });
     return result;
@@ -343,8 +409,8 @@ async function doLoad(modelId: string, signal: AbortSignal, artifactOverride?: s
   }
 }
 
-async function loadArtifact(model: ModelSpec, artifact: ModelArtifact, signal: AbortSignal, processor: 'gpu' | 'cpu'): Promise<LoadResult> {
-  const loaded = await loadOnnx(model, artifact, signal, processor);
+async function loadArtifact(model: ModelSpec, artifact: ModelArtifact, signal: AbortSignal, processor: 'gpu' | 'cpu', options: PipelineOptions): Promise<LoadResult> {
+  const loaded = await loadOnnx(model, artifact, signal, processor, options);
   if (signal.aborted) {
     await adapter.unload();
     throwIfCancelled(signal);
@@ -363,7 +429,7 @@ async function loadArtifact(model: ModelSpec, artifact: ModelArtifact, signal: A
 
 type Loaded = Pick<LoadResult, 'downloadedBytes' | 'timings' | 'streamedExperts'>;
 
-async function loadOnnx(model: ModelSpec, artifact: OnnxArtifact, signal: AbortSignal, processor: 'gpu' | 'cpu'): Promise<Loaded> {
+async function loadOnnx(model: ModelSpec, artifact: OnnxArtifact, signal: AbortSignal, processor: 'gpu' | 'cpu', options: PipelineOptions): Promise<Loaded> {
   const modelId = model.id;
   const files = artifactFiles(model, artifact);
   // Weight files are read tensor by tensor while ONNX Runtime loads them, never whole.
@@ -392,7 +458,11 @@ async function loadOnnx(model: ModelSpec, artifact: OnnxArtifact, signal: AbortS
     // Development: ?sim=stream=<GB> streams any mixture-of-experts model; otherwise the person chose it when loading.
     const simulated = simulation()?.streamExperts;
     const streamExperts = typeof simulated === 'number' ? { cacheBytes: simulated * 1e9 } : streamRequest;
-    const times = await adapter.load(model, artifact, loaded, (p) => reportProgress(modelId, p), { processor, ...(streamExperts && { streamExperts }) });
+    const times = await adapter.load(model, artifact, loaded, (p) => reportProgress(modelId, p), {
+      processor,
+      pipeline: options,
+      ...(streamExperts && { streamExperts }),
+    });
     // The adapter streams only a mixture of experts' experts, and only on the GPU.
     const streamed = streamExperts && artifact.experts && processor === 'gpu' ? streamExperts : undefined;
     return { obtained, ...times, streamed };
@@ -481,7 +551,7 @@ async function loadFiles(
 }
 
 /** Downloads (or reads) an image model's files and creates its sessions. One model runs at a time. */
-async function loadImage(model: ImageModelSpec, signal: AbortSignal): Promise<LoadResult> {
+async function loadImage(model: ImageModelSpec, signal: AbortSignal, options: PipelineOptions): Promise<LoadResult> {
   await adapter.unload();
   await speechEngine.unload();
   await asrEngine.unload();
@@ -490,7 +560,7 @@ async function loadImage(model: ImageModelSpec, signal: AbortSignal): Promise<Lo
   throwIfCancelled(signal);
   if (!compatibility.compatible) throw incompatible(compatibility);
   const { obtained, sessionMs } = await loadFiles({ id: model.id, source: model.source! }, imageModelFiles(model), signal, (files) =>
-    imageEngine.load(model, files, compatibility.processor ?? 'gpu'),
+    imageEngine.load(model, files, compatibility.processor ?? 'gpu', options),
   );
   if (signal.aborted) {
     await imageEngine.unload();
@@ -508,7 +578,7 @@ async function loadImage(model: ImageModelSpec, signal: AbortSignal): Promise<Lo
 }
 
 /** Downloads (or reads) a speech model's files and creates its sessions. */
-async function loadSpeech(model: SpeechModelSpec, signal: AbortSignal): Promise<LoadResult> {
+async function loadSpeech(model: SpeechModelSpec, signal: AbortSignal, options: PipelineOptions): Promise<LoadResult> {
   await adapter.unload();
   await imageEngine.unload();
   await asrEngine.unload();
@@ -517,7 +587,7 @@ async function loadSpeech(model: SpeechModelSpec, signal: AbortSignal): Promise<
   throwIfCancelled(signal);
   if (!compatibility.compatible) throw incompatible(compatibility);
   const { obtained, sessionMs } = await loadFiles(model, speechModelFiles(model), signal, (files) =>
-    speechEngine.load(model, files, compatibility.processor ?? 'gpu'),
+    speechEngine.load(model, files, compatibility.processor ?? 'gpu', options),
   );
   if (signal.aborted) {
     await speechEngine.unload();
@@ -535,7 +605,7 @@ async function loadSpeech(model: SpeechModelSpec, signal: AbortSignal): Promise<
 }
 
 /** Downloads (or reads) a speech recognition model's files and creates its sessions. */
-async function loadAsr(model: AsrModelSpec, signal: AbortSignal): Promise<LoadResult> {
+async function loadAsr(model: AsrModelSpec, signal: AbortSignal, options: PipelineOptions): Promise<LoadResult> {
   await adapter.unload();
   await imageEngine.unload();
   await speechEngine.unload();
@@ -544,7 +614,7 @@ async function loadAsr(model: AsrModelSpec, signal: AbortSignal): Promise<LoadRe
   throwIfCancelled(signal);
   if (!compatibility.compatible) throw incompatible(compatibility);
   const { obtained, sessionMs } = await loadFiles(model, asrModelFiles(model), signal, (files) =>
-    asrEngine.load(model, files, compatibility.processor ?? 'gpu'),
+    asrEngine.load(model, files, compatibility.processor ?? 'gpu', options),
   );
   if (signal.aborted) {
     await asrEngine.unload();
@@ -689,7 +759,7 @@ async function storageReport(): Promise<StorageReport> {
   const records = new Map(allRecords.map((r) => [r.key, r]));
   const used = new Set<string>();
   const models: Record<string, ModelStorage> = {};
-  for (const model of STORED) {
+  for (const model of storedModels()) {
     const files = model.files;
     let savedBytes = 0;
     // ONNX downloads resume byte for byte (Range), so everything saved counts.
@@ -746,115 +816,77 @@ async function memoryCheck(requestId: number, targetBytes: number): Promise<Memo
 }
 
 async function deleteModel(modelId: string): Promise<null> {
-  const model = STORED.find((m) => m.id === modelId);
+  const model = storedModels().find((m) => m.id === modelId);
   if (!model) throw new RuntimeError('load-failed', `Unknown model ${modelId}`);
   if (loading?.modelId === modelId) throw new RuntimeError('busy', 'Cancel the load before deleting the model.');
   if (!(await store.init())) return null;
   try {
     await store.deleteModel(model);
   } finally {
-    void publishStorage();
+    // Before the result, so the client's storage report already shows the deletion when deleteModel resolves.
+    await publishStorage();
   }
   return null;
 }
 
-async function generate(requestId: number, msg: Extract<WorkerRequest, { kind: 'generate' }>) {
-  if (status.state !== 'ready' || !status.load) throw new RuntimeError('not-loaded', 'Load the model first.');
-  if (activeGeneration !== null) throw new RuntimeError('busy', 'A response is already being generated.');
+/**
+ * Runs a task of tasks.ts on the loaded model (task-handlers.ts says which engine and how). The same for every task:
+ * a model of the task's engine must be loaded and nothing else running; progress goes to the page as it comes.
+ */
+async function runTask(requestId: number, task: string, request: unknown): Promise<unknown> {
+  const handler = Object.hasOwn(TASK_HANDLERS, task) ? TASK_HANDLERS[task as TaskName] : undefined;
+  if (!handler) throw new RuntimeError('unknown-task', `This runtime has no task "${task}".`, false);
+  if (status.state !== 'ready' || !status.load || engines[handler.engine].modelId !== status.modelId) {
+    throw new RuntimeError('not-loaded', 'Load the model first.');
+  }
+  if (activeGeneration !== null) throw new RuntimeError('busy', handler.busy);
   const ready = status;
   activeGeneration = requestId;
+  activeEngine = handler.engine;
   setStatus({ ...ready, state: 'generating' });
   try {
-    return await adapter.generate(msg.request, (text) => post({ kind: 'delta', requestId, text }));
+    return await (handler.run as (e: Engines, r: unknown, c: { requestId: number; progress(p: unknown, t?: Transferable[]): void }) => Promise<unknown>)(
+      engines,
+      request,
+      {
+        requestId,
+        progress: (progress, transfer) => {
+          const event: WorkerEvent = { kind: 'task-progress', requestId, progress };
+          self.postMessage(event, { transfer: transfer ?? [] });
+        },
+      },
+    );
   } finally {
     activeGeneration = null;
+    activeEngine = null;
     // Don't overwrite a failure (e.g. device lost) reported while generating.
     const state = currentStatus().state;
     if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
   }
 }
 
-async function generateImage(requestId: number, msg: Extract<WorkerRequest, { kind: 'generate-image' }>) {
-  if (status.state !== 'ready' || !status.load || imageEngine.modelId !== status.modelId) {
-    throw new RuntimeError('not-loaded', 'Load the model first.');
-  }
-  if (activeGeneration !== null) throw new RuntimeError('busy', 'An image is already being generated.');
-  const ready = status;
-  activeGeneration = requestId;
-  setStatus({ ...ready, state: 'generating' });
-  try {
-    return await imageEngine.generate(msg.request, (progress) => post({ kind: 'image-progress', requestId, progress }));
-  } finally {
-    activeGeneration = null;
-    const state = currentStatus().state;
-    if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
-  }
-}
-
-async function generateSpeech(requestId: number, msg: Extract<WorkerRequest, { kind: 'generate-speech' }>) {
-  if (status.state !== 'ready' || !status.load || speechEngine.modelId !== status.modelId) {
-    throw new RuntimeError('not-loaded', 'Load the model first.');
-  }
-  if (activeGeneration !== null) throw new RuntimeError('busy', 'Speech is already being generated.');
-  const ready = status;
-  activeGeneration = requestId;
-  setStatus({ ...ready, state: 'generating' });
-  try {
-    return await speechEngine.generate(msg.request, (progress) => {
-      const event: WorkerEvent = { kind: 'speech-progress', requestId, progress };
-      self.postMessage(event, { transfer: [progress.audio.buffer] });
-    });
-  } finally {
-    activeGeneration = null;
-    const state = currentStatus().state;
-    if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
-  }
-}
-
-async function transcribe(requestId: number, msg: Extract<WorkerRequest, { kind: 'transcribe' }>) {
-  if (status.state !== 'ready' || !status.load || asrEngine.modelId !== status.modelId) {
-    throw new RuntimeError('not-loaded', 'Load the model first.');
-  }
-  if (activeGeneration !== null) throw new RuntimeError('busy', 'A transcription is already running.');
-  const ready = status;
-  activeGeneration = requestId;
-  setStatus({ ...ready, state: 'generating' });
-  try {
-    return await asrEngine.transcribe(msg.request, (text) => {
-      const event: WorkerEvent = { kind: 'transcription-progress', requestId, text };
-      self.postMessage(event);
-    });
-  } finally {
-    activeGeneration = null;
-    const state = currentStatus().state;
-    if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
-  }
-}
-
 async function handle(msg: WorkerRequest): Promise<void> {
+  if (msg.kind === 'configure') return configure(msg.config);
+  await configured;
   switch (msg.kind) {
+    case 'register-models':
+      addRegistrations(msg.models);
+      storedCache = null;
+      void publishStorage();
+      return;
     case 'check':
       return respond(msg.requestId, () => check(msg.modelId));
     case 'load':
       return respond(
         msg.requestId,
-        () => load(msg.modelId, import.meta.env.DEV ? msg.artifact : undefined, msg.streamExperts),
+        () => load(msg.modelId, DEV ? msg.artifact : undefined, msg.streamExperts, msg.options),
         'load-failed',
       );
-    case 'generate':
-      return respond(msg.requestId, () => generate(msg.requestId, msg));
-    case 'generate-image':
-      return respond(msg.requestId, () => generateImage(msg.requestId, msg));
-    case 'generate-speech':
-      return respond(msg.requestId, () => generateSpeech(msg.requestId, msg));
-    case 'transcribe':
-      return respond(msg.requestId, () => transcribe(msg.requestId, msg));
+    case 'run':
+      return respond(msg.requestId, () => runTask(msg.requestId, msg.task, msg.request));
     case 'cancel':
-      if (activeGeneration === msg.targetRequestId && status.state === 'generating') {
-        adapter.cancel();
-        imageEngine.cancel();
-        speechEngine.cancel();
-        asrEngine.cancel();
+      if (activeGeneration === msg.targetRequestId && status.state === 'generating' && activeEngine) {
+        engines[activeEngine].cancel();
         setStatus({ ...status, state: 'stopping' });
       }
       return;
@@ -883,7 +915,7 @@ async function handle(msg: WorkerRequest): Promise<void> {
     case 'memory-check':
       return respond(msg.requestId, () => memoryCheck(msg.requestId, msg.targetBytes));
     case 'debug-score':
-      if (!import.meta.env.DEV) return;
+      if (!DEV) return;
       return respond(msg.requestId, async () => {
         if (activeGeneration !== null) throw new RuntimeError('busy', 'A response is being generated.');
         const steps: DebugScore['steps'] = [];
@@ -895,7 +927,7 @@ async function handle(msg: WorkerRequest): Promise<void> {
         return { steps };
       });
     case 'debug-fault':
-      if (!import.meta.env.DEV) return;
+      if (!DEV) return;
       if (msg.fault === 'worker-crash') {
         setTimeout(() => {
           throw new Error('Simulated worker crash');
@@ -930,4 +962,4 @@ self.addEventListener('unhandledrejection', (e) => {
 });
 
 post({ kind: 'status', status });
-void publishStorage();
+void configured.then(publishStorage);
