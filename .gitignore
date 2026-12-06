@@ -11,3 +11,5 @@ tools/export/.venv/
 tools/export/.cache/
 tools/reference/.venv/
 tools/reference/.cache/
+# Local helper scripts (Hugging Face uploads and the like), with their logs.
+scripts/
