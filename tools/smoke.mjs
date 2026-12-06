@@ -65,6 +65,7 @@ try {
   await open();
   await step('load', () => ev('smoke.load()'), (v) => v.processor !== undefined || 'no result');
   await step('run', () => ev('smoke.run()'), (v) => v.ok || v.detail);
+  await step('other tasks', () => ev('smoke.extraTasks()'), (v) => v.every((t) => t.ok) || JSON.stringify(v));
   await step('cancel', () => ev('smoke.cancel()'), (v) => (v.stopMs <= 3000 && v.stateAfter === 'ready') || `stopped after ${v.stopMs} ms, state ${v.stateAfter}`);
   await step('run after cancel', () => ev('smoke.run()'), (v) => v.ok || v.detail);
   await step('unload', () => ev('smoke.unload()'), (v) => v === 'idle' || `state ${v}`);

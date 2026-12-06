@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>qi-runtime example</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+      fieldset { margin: 1rem 0; border: 1px solid #ccc; border-radius: 6px; }
+      #status { color: #555; min-height: 1.5em; }
+      textarea, input[type='text'] { width: 100%; box-sizing: border-box; }
+    </style>
+  </head>
+  <body>
+    <h1>qi-runtime, no bundler</h1>
+    <p>Serve this folder after <code>npx qi-runtime copy-assets qi-runtime</code> (see README.md).</p>
+    <p id="status">Nothing loaded.</p>
+
+    <fieldset>
+      <legend>Speech to text (Whisper Tiny)</legend>
+      <input type="file" id="wav" accept="audio/wav" />
+      <button id="mic">Record 5 s</button>
+      <p id="transcript"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Text to speech (Kitten TTS Nano)</legend>
+      <input type="text" id="say" value="Hello from your browser's GPU." />
+      <button id="speak">Speak</button> <a id="download" hidden download="speech.wav">Download WAV</a>
+    </fieldset>
+
+    <fieldset>
+      <legend>Chat (SmolLM2 360M)</legend>
+      <input type="text" id="prompt" value="Name three colours." />
+      <button id="ask">Ask</button> <button id="stop">Stop</button>
+      <p id="reply"></p>
+    </fieldset>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

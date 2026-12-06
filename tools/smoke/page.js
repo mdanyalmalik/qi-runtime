@@ -84,6 +84,15 @@ window.smoke = {
     );
     return { outcome, stopMs: Math.round(performance.now() - cancelledAt), stateAfter: client.getStatus().state };
   },
+  /** The model's other tasks, each with a minimal check (chat: 'chat.count-tokens'). */
+  async extraTasks() {
+    const model = findAnyModel(config.modelId);
+    if (model.task !== 'chat') return [];
+    const turns = [{ role: 'user', content: 'Hello there.' }];
+    const one = await client.run('chat.count-tokens', { turns }).result;
+    const two = await client.run('chat.count-tokens', { turns: [...turns, { role: 'assistant', content: 'Hi!' }, ...turns] }).result;
+    return [{ task: 'chat.count-tokens', ok: one.tokens > 2 && two.tokens > one.tokens, value: [one.tokens, two.tokens] }];
+  },
   unload: () => client.unload().then(() => client.getStatus().state),
   deleteModel: () => client.deleteModel(config.modelId).then(() => client.getStorage().models[config.modelId] ?? null),
 };

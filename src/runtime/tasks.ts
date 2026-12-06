@@ -9,7 +9,7 @@
 // Request objects travel whole (structured clone), so a pipeline-specific option is just a field of the request
 // (each request type's `options`), read by the pipeline that understands it.
 
-import type { GenerationRequest, GenerationResult } from './contract';
+import type { ChatTurn, GenerationRequest, GenerationResult } from './contract';
 import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
 import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
 import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
@@ -24,6 +24,8 @@ export interface RuntimeTasks {
   'speech.generate': { request: SpeechGenerationRequest; progress: SpeechGenerationProgress; result: SpeechGenerationResult };
   /** Text from the loaded speech recognition model for 16 kHz mono audio; progress is the text so far. */
   'speech.transcribe': { request: TranscriptionRequest; progress: string; result: TranscriptionResult };
+  /** How many tokens a conversation takes as the loaded chat model's prompt (no progress). */
+  'chat.count-tokens': { request: { turns: ChatTurn[]; thinking?: boolean }; progress: never; result: { tokens: number; contextTokens: number } };
 }
 
 export type TaskName = keyof RuntimeTasks;

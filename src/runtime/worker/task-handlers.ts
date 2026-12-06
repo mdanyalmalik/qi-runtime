@@ -56,4 +56,9 @@ export const TASK_HANDLERS: { [K in TaskName]: TaskHandler<K> } = {
     busy: 'A transcription is already running.',
     run: (e, request, c) => e.transcribe.transcribe(request, (text) => c.progress(text)),
   },
+  'chat.count-tokens': {
+    engine: 'chat',
+    busy: 'A response is being generated.',
+    run: async (e, request) => e.chat.countTokens(request.turns, request.thinking),
+  },
 };

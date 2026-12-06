@@ -1,45 +1,170 @@
 # qi-runtime
 
-The browser runtime behind [Quick Inference](https://github.com/mdanyalmalik/quick-inf): downloading, storing and
-running language, image and speech models in web pages with WebGPU (or the CPU), in a worker.
+Run language, image, speech and speech-recognition models in a web page or browser extension, on the GPU (WebGPU)
+or the CPU. qi-runtime downloads a model's files once, checks them, keeps them in the browser's storage, runs the
+model in a worker, and recovers when the GPU or the worker fails. It's the runtime behind
+[Quick Inference](https://github.com/mdanyalmalik/quick-inf).
 
-Work in progress: split out of the Quick Inference app, which is still its only user. The aim is a library others can
-use in their own websites and extensions; until then the API is the app's internal one and may change at any time.
+It ships its own build of ONNX Runtime Web (1.30 with faster WebGPU kernels, below), so a page needs nothing else.
 
-## Using it
+## Install
 
-qi-runtime is TypeScript source, consumed through Vite (it uses `import.meta.env`, `?url` imports and a module
-worker). Import modules by path, e.g. `qi-runtime/runtime/client`. `onnxruntime-web` 1.30.0 is a peer dependency: after
-installing, run `node node_modules/qi-runtime/tools/patch-ort.mjs` and `node node_modules/qi-runtime/tools/ort/install.mjs`
-(e.g. from your postinstall) to patch it and install our ONNX Runtime build (below). In Vite, exclude `qi-runtime` from
-`optimizeDeps` and dedupe `onnxruntime-web`.
+The package isn't on the npm registry yet. Build a tarball from this repository and install it:
+
+```sh
+npm install && npm run pack:tarball        # writes qi-runtime-<version>.tgz
+cd ../your-app && npm install ../qi-runtime/qi-runtime-0.0.0.tgz
+```
+
+Or depend on the repository (`"qi-runtime": "github:mdanyalmalik/qi-runtime#<commit>"`) and import its TypeScript
+source through Vite, as the Quick Inference website does (see [Using the source](#using-the-source)).
+
+## Quick start
+
+The runtime is plain ES modules in `dist/`, with its worker and ONNX Runtime's files beside them, found relative to
+`index.js`. Copy them where your site (or extension) serves static files:
+
+```sh
+npx qi-runtime copy-assets public/qi-runtime
+```
+
+```html
+<script type="module">
+  import { RuntimeClient, decodeWav, toMono, resample } from './qi-runtime/index.js';
+
+  const client = new RuntimeClient();
+  await client.load('whisper-tiny'); // downloads once; later loads read the saved files
+
+  const wav = decodeWav(await (await fetch('speech.wav')).arrayBuffer());
+  const audio = resample(toMono(wav.channels), wav.sampleRate); // 16 kHz mono
+  const { result, cancel } = client.transcribe({ audio, language: 'en' }, (textSoFar) => console.log(textSoFar));
+  console.log((await result).text);
+</script>
+```
+
+With a bundler, `import { RuntimeClient } from 'qi-runtime'` works too. The client starts its worker from
+`new URL('./runtime.worker.js', import.meta.url)`; if your bundler moves the client away from it, serve the copied
+files and pass `new RuntimeClient({ workerUrl: '/qi-runtime/runtime.worker.js' })`.
+
+Every model kind has a method on the client, and all of them are one call underneath, `run(task, request, onProgress)`:
+
+| Model | Load | Request |
+|---|---|---|
+| chat | `client.load('qwen3-0.6b')` | `client.generate({ turns, options }, onText)` = `run('chat.generate', …)` |
+| text to speech | `client.load('kokoro-82m')` | `client.generateSpeech({ text, settings }, onAudio)` = `run('speech.generate', …)` |
+| speech to text | `client.load('whisper-tiny')` | `client.transcribe({ audio, language }, onText)` = `run('speech.transcribe', …)` |
+| image | `client.load('sdxs-512-dreamshaper')` | `client.generateImage({ prompt, settings }, onStep)` = `run('image.generate', …)` |
+
+Each returns `{ result, cancel }`. `client.getStatus()` and `client.subscribe(listener)` follow loads (downloading,
+verifying, loading…), `client.getStorage()` what's saved, `client.unload()` frees the GPU, `client.deleteModel(id)` the
+storage. Errors are `RuntimeError`s with a `code` (`'download-failed'`, `'out-of-memory'`, `'cancelled'`…) and
+`retryable`. If the worker crashes or the GPU is lost, the status says `needsRestart` and the next `load` starts a
+fresh worker.
+
+The built-in models are in `CHAT_MODELS`, `SPEECH_MODELS`, `ASR_MODELS` and `IMAGE_MODELS`; `findAnyModel(id)` finds one.
+
+### Your own models
+
+A model whose files a built-in pipeline already runs (another size of Whisper, a fine-tune exported the same way, a
+chat model in the ONNX Runtime GenAI format) is configuration only: register its spec.
+
+```js
+const client = new RuntimeClient({ models: [{ task: 'transcribe', spec: myWhisperSpec }] });
+await client.load(myWhisperSpec.id);
+```
+
+Specs are checked when registered (`validateModel`); a mistake throws a `ModelSpecError` that names the field, e.g.
+`spec.pipeline.encoder.graph.sha256: "abc" must be 64 lowercase hexadecimal characters`. Every file is pinned by
+size and SHA-256 and checked after download. `tools/scaffold/model-spec.mjs` drafts a spec from a Hugging Face
+repository, and [docs/recipes/add-a-model.md](docs/recipes/add-a-model.md) walks through it. Register models when the
+client is created: the store deletes saved files that no known model uses when it starts (`removeUnlistedFiles`).
+
+### Options
+
+`new RuntimeClient(options)` (or the shared `getRuntimeClient(options)`):
+
+- `models`: registrations, above.
+- `database` (default `'qi-runtime'`) and `modelsFolder` (default `'qi-runtime-models'`): where the runtime keeps
+  its records (IndexedDB) and the model files (the origin-private file system). The runtime only ever touches its
+  own stores there. Two runtimes on one origin with different databases need different folders.
+- `workerUrl`: the worker script, when it isn't next to the client module.
+- `removeUnlistedFiles` (default `true`).
+- `backgroundDownloads`: a service worker for downloads that continue in the background on Android Chrome
+  (see `src/runtime/background-download.ts`).
+
+Load and request objects take `pipelineOptions`, passed untouched to the pipeline that runs the model.
+
+### Your application's data
+
+Keep it in stores of your own: `defineDatabase(() => 'my-app', [{ name: 'notes', keyPath: 'id' }])` gives
+`get`/`put`/`getAll`/… over IndexedDB. Databases are opened by store, so your stores can live in the runtime's
+database or a separate one.
+
+### Audio helpers
+
+`encodeWav(samples, sampleRate)` (a WAV `Blob`; `encodeWavBytes` for bytes), `decodeWav(bytes)` (8/16/24/32-bit PCM
+and float, any channels), `toMono`, `resample`, `startMicrophone` and `LiveTranscriber` (voice activity, partial and
+final text from a microphone).
+
+### Lower level
+
+`qi-runtime/experimental` exports the engines (`AsrEngine`, `SpeechEngine`, `ImageEngine`, `OnnxWebGpuAdapter`),
+tokenizers, audio features, the model store and ONNX Runtime (`loadOrt`). They may change in any release.
+
+### Browser extensions
+
+See [examples/chrome-extension](examples/chrome-extension): copy the assets into the extension, run the client in an
+extension page (it needs a worker and the origin-private file system, which service workers don't give), and allow
+WebAssembly in the extension's content security policy (`'wasm-unsafe-eval'`).
+
+## Extending the runtime
+
+[docs/recipes/](docs/recipes/README.md) says which change a new model needs (configuration, a new task on an
+existing engine, a new pipeline, a new export, or new GPU kernels), where each goes, and the checks that prove it
+works. [AGENTS.md](AGENTS.md) is the short version for coding agents.
+
+## Using the source
+
+The TypeScript source is importable by path (`qi-runtime/runtime/client`, …) through Vite. It's what the website
+uses, so changes in both repositories can be developed together. Install `onnxruntime-web` 1.30.0 next to it and run
+`node node_modules/qi-runtime/tools/patch-ort.mjs && node node_modules/qi-runtime/tools/ort/install.mjs` from your
+postinstall; in Vite, exclude `qi-runtime` from `optimizeDeps` and dedupe `onnxruntime-web`. Upgrading from the
+path-only API: [docs/migration.md](docs/migration.md).
 
 ## Development
 
 ```sh
-npm install        # also patches and replaces the onnxruntime-web the tests use
-npm test           # unit and reference tests (vitest)
+npm install                          # also patches and replaces the onnxruntime-web the tests use
+npm test                             # unit and reference tests (vitest)
 npm run typecheck
+npm run build                        # dist/
+node tools/smoke.mjs --model whisper-tiny   # load/run/cancel/unload/reload/crash/delete in Chrome
 ```
 
 Some tests compare against files in the local model cache and are skipped when those aren't there.
 
 ## Layout
 
-- `src/catalogue/` the models: pinned files with sizes and SHA-256, prompt formats, quality notes.
-- `src/runtime/` loading and running models in a worker: `onnx/` (ONNX Runtime adapter, load-time graph rewrites in
-  `external-weights.ts`, expert streaming), `image/` (diffusion pipelines), `speech/`, sampling and context handling.
+- `src/index.ts`, `src/experimental.ts`: the package's entry points.
+- `src/catalogue/` the built-in models (pinned files with sizes and SHA-256), `registry.ts` and `validate.ts` for
+  registered ones.
+- `src/runtime/` the client (`client.ts`), the tasks (`tasks.ts`), the worker (`worker/`), and the engines: `onnx/`
+  (chat: ONNX Runtime adapter, load-time graph rewrites, expert streaming), `image/`, `speech/`, `asr/`.
 - `src/recommend/`, `src/device/` memory budgets and which models suit this device.
 - `src/tokenizer/` tokenizers and chat templates; `src/store/` downloading, checking and storing model files.
-- `tools/export/` exporters for our own ONNX conversions (published under huggingface.co/danyalmalik);
-  `tools/reference/` reference outputs and the local model cache (`fetch_model.py`, `cache_model.py`).
+- `src/audio/` WAV files.
+- `tools/export/` exporters for our ONNX conversions (published under huggingface.co/danyalmalik);
+  `tools/reference/` reference outputs and the local model cache; `tools/scaffold/`, `tools/smoke.mjs`,
+  `tools/browser/` for extending and checking; `tools/build.mjs` the package build.
+- `eval/` an evaluation of the extension workflow (see eval/SPEC.md).
 
 ## ONNX Runtime
 
 The runtime uses ONNX Runtime Web 1.30 with a few patches of ours (faster kernels), built from
 https://github.com/mdanyalmalik/onnxruntime-web-kernels. `tools/ort/install.mjs` downloads the release pinned in
 `tools/ort/release.json` over the npm package's WebGPU binaries, checking each file's SHA-256 (`QI_STOCK_ORT=1` keeps
-npm's); `tools/patch-ort.mjs` lets the WebGPU execution provider take more of its native options.
+npm's); `tools/patch-ort.mjs` lets the WebGPU execution provider take more of its native options. The package build
+copies these exact files into `dist/ort/` (checked again, listed in `dist/ort/manifest.json`).
 
 ## Licence
 

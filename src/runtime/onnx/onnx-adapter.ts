@@ -39,6 +39,7 @@ import { StreamingDecoder } from '../../tokenizer/streaming-decoder';
 import { fitTurns } from '../context';
 import {
   RuntimeError,
+  type ChatTurn,
   type FinishReason,
   type GenerationRequest,
   type GenerationResult,
@@ -861,6 +862,16 @@ export class OnnxWebGpuAdapter implements RuntimeAdapter {
     loaded?.embeddings?.release().catch(() => {});
     this.events.onFatal?.(error);
     return error;
+  }
+
+  /**
+   * How many tokens these turns take as a prompt in the loaded model's format (with its generation prompt), e.g. to
+   * keep a conversation inside the context. The 'chat.count-tokens' task; see docs/recipes/add-a-task.md.
+   */
+  countTokens(turns: ChatTurn[], thinking?: boolean): { tokens: number; contextTokens: number } {
+    const loaded = this.loaded;
+    if (!loaded) throw new RuntimeError('not-loaded', 'No chat model is loaded.');
+    return { tokens: this.formatterFor(loaded, thinking).format(turns).length, contextTokens: loaded.model.generation.contextTokens };
   }
 
   /** The prompt format for a request: thinking on or off where the model has a switch, its default otherwise. */
