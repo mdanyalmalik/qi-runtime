@@ -98,6 +98,8 @@ export interface AsrModelSpec {
   pipeline: AsrPipeline;
   /** Only in development builds (not yet uploaded). */
   devOnly?: boolean;
+  /** Can't run on ONNX Runtime's CPU engine (Qwen3-ASR: its attention node carries q/k norms only GPU backends run). */
+  gpuOnly?: boolean;
 }
 
 /** Whisper's languages, as its tokenizer names them. */
@@ -410,8 +412,8 @@ const PARAKEET_TDT_V3: AsrModelSpec = {
     decoder: { graph: file('decoder.onnx', 48874219, '0c632dd252f43917a04aa80c58af90722d332a0114ffce7f63243a3069d6a879') },
     joint: { graph: file('joint.onnx', 21020120, '3f93b6bd690a8dbf8c9c2a4a3c9fef39172f81d7394c836c796d21e6def1b9be') },
   },
-  devOnly: true,
 };
+PARAKEET_TDT_V3.devOnly = PARAKEET_TDT_V3.source.revision === NOT_UPLOADED;
 
 const QWEN_TOKENIZER = file('tokenizer.json', 11429653, 'fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05');
 
@@ -452,6 +454,7 @@ function qwen3Asr(spec: {
       lm: { graph: spec.lm, data: [spec.lmData] },
     },
     devOnly: spec.revision === NOT_UPLOADED,
+    gpuOnly: true,
   };
 }
 

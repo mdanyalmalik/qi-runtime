@@ -46,6 +46,9 @@ export class LiveTranscriber {
   /** Transcriptions queued or running. */
   private inFlight = 0;
   private lastPartial = 0;
+  /** How long the last transcription took (ms): partials are spaced to at least 1.5 times it, so a slow model's
+   * (Whisper Large: seconds per call) don't queue up ahead of a segment's final text. */
+  private lastCallMs = 0;
   /** Bumped when a segment ends, so a late partial for it doesn't show. */
   private generation = 0;
 
@@ -60,7 +63,7 @@ export class LiveTranscriber {
   push(chunk: Float32Array): void {
     for (const v of chunk) this.pending.push(v);
     while (this.pending.length >= FRAME) this.frame(Float32Array.from(this.pending.splice(0, FRAME)));
-    if (this.segment && this.speechFrames >= MIN_SPEECH_FRAMES && this.inFlight === 0 && performance.now() - this.lastPartial >= this.options.partialEveryMs) {
+    if (this.segment && this.speechFrames >= MIN_SPEECH_FRAMES && this.inFlight === 0 && performance.now() - this.lastPartial >= Math.max(this.options.partialEveryMs, 1.5 * this.lastCallMs)) {
       this.partial();
     }
   }
@@ -147,8 +150,10 @@ export class LiveTranscriber {
   private enqueue(task: () => Promise<void>): void {
     this.inFlight++;
     this.queue = this.queue.then(async () => {
+      const start = performance.now();
       try {
         await task();
+        this.lastCallMs = performance.now() - start;
       } catch (err) {
         this.options.onError?.(err);
       } finally {

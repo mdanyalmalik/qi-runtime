@@ -137,7 +137,9 @@ export class AsrEngine {
       if (this.cancelRequested) throw new RuntimeError('cancelled', 'Transcription was stopped.');
     }
     timings.totalMs = performance.now() - start;
-    return { text, language: language || loaded.model.languages[0]![0], seconds: request.audio.length / ASR_SAMPLE_RATE, timings };
+    // Models that only ever transcribe one language report it; the others the one given or detected ('' if neither).
+    const only = loaded.model.languages.length === 1 ? loaded.model.languages[0]![0] : '';
+    return { text, language: language || only, seconds: request.audio.length / ASR_SAMPLE_RATE, timings };
   }
 }
 

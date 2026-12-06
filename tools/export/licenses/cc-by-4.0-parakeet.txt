@@ -1,0 +1,4 @@
+Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is licensed under the
+Creative Commons Attribution 4.0 International License (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/legalcode
+
+These files are a modified version of it: converted to ONNX and quantized (see README.md).

@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 EXPORTS = ROOT / 'exports'
 HF = HERE / '.cache' / 'hf'
+LICENSES = HERE / 'licenses'
 QI = '[Quick Inference](https://github.com/mdanyalmalik/quick-inf)'
 RUNTIME = '[qi-runtime](https://github.com/mdanyalmalik/qi-runtime)'
 
@@ -60,11 +61,12 @@ MODELS = {
     'moonshine-medium': moonshine('medium', 'Moonshine Streaming Medium', (0.0470, 0.0445)),
     'qwen3-asr-0.6b': {'source': 'Qwen/Qwen3-ASR-0.6B-hf', 'name': 'Qwen3-ASR 0.6B', 'repo': 'Qwen3-ASR-0.6B-ONNX-WebGPU',
                        'dir': EXPORTS / 'asr' / 'qwen3-asr-0.6b', 'license': APACHE, 'family': 'qwen3-asr', 'wer': (0.0376, 0.0419),
-                       'quant': 'the language model 4-bit (k-quant)', 'files': None},
+                       'quant': 'the language model 4-bit (k-quant)', 'files': None,
+                       'measured': 'in Chrome with ONNX Runtime Web on WebGPU, the graphs as shipped'},
     'qwen3-asr-1.7b': {'source': 'Qwen/Qwen3-ASR-1.7B-hf', 'name': 'Qwen3-ASR 1.7B', 'repo': 'Qwen3-ASR-1.7B-ONNX-WebGPU',
                        'dir': EXPORTS / 'asr' / 'qwen3-asr-1.7b', 'license': APACHE, 'family': 'qwen3-asr', 'wer': (0.0317, 0.0334),
                        'quant': 'the language model 4-bit (round to nearest: k-quant needed more memory than our export machine had)',
-                       'files': None},
+                       'files': None, 'measured': 'in Chrome with ONNX Runtime Web on WebGPU, the graphs as shipped'},
     'parakeet-tdt-0.6b-v3': {
         'source': 'nvidia/parakeet-tdt-0.6b-v3', 'name': 'Parakeet TDT 0.6B v3', 'repo': 'Parakeet-TDT-0.6B-v3-ONNX-WebGPU',
         'dir': EXPORTS / 'asr' / 'parakeet-tdt-0.6b-v3' / 'q4c8', 'license': CC_BY, 'family': 'parakeet', 'wer': (0.0334, 0.0325),
@@ -95,7 +97,7 @@ tags:
 
 These are modified files: their outputs are close to, but not identical to, the original model's. On 73 LibriSpeech
 validation clips (greedy decoding, Whisper's English text normalizer), the original (transformers, float32) had a word
-error rate of {wer_hf:.1%} and these files {wer_ours:.1%} (ONNX Runtime, CPU).
+error rate of {wer_hf:.1%} and these files {wer_ours:.1%} ({measured}).
 
 ## Files
 
@@ -105,7 +107,7 @@ error rate of {wer_hf:.1%} and these files {wer_ours:.1%} (ONNX Runtime, CPU).
 
 {decoding}
 
-Licence: the original's, the {license_name} ({source}). Exported with `tools/export/{exporter}` in {runtime}, the
+Licence: the original's, the {license_name} ({source}); its text is in LICENSE. Exported with `tools/export/{exporter}` in {runtime}, the
 runtime of {qi}.
 """
 
@@ -212,13 +214,16 @@ def stage(key: str):
     text = CARD.format(
         license_id=m['license'][0], license_name=m['license'][1], source=m['source'], repo=m['repo'], qi=QI, runtime=RUNTIME,
         exporter=fam['exporter'], wer_hf=m['wer'][0], wer_ours=m['wer'][1],
+        measured=m.get('measured', 'ONNX Runtime, CPU; the same in Chrome with WebGPU'),
         intro=fam['intro'].format(**fmt), changes=fam['changes'].format(**fmt), files=fam['files'].format(**fmt),
         decoding=fam['decoding'].format(**fmt),
     )
     (out / 'README.md').write_text(text)
-    lic = HF / m['source'].split('/')[-1] / 'LICENSE'
-    if lic.exists():
-        shutil.copy(lic, out / 'LICENSE')
+    # The original's licence text travels with the files (MIT asks for its notice; Apache 2.0 for a copy).
+    licence = LICENSES / {'whisper': {'apache-2.0': 'apache-2.0.txt', 'mit': 'mit-openai-whisper.txt'},
+                          'moonshine': {'mit': 'mit-moonshine.txt'}, 'qwen3-asr': {'apache-2.0': 'apache-2.0.txt'},
+                          'parakeet': {'cc-by-4.0': 'cc-by-4.0-parakeet.txt'}}[m['family']][m['license'][0]]
+    shutil.copy(licence, out / 'LICENSE')
     print('staged', out)
 
 

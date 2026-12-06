@@ -206,6 +206,15 @@ function imageCompatibility(model: ImageModelSpec, device: Awaited<ReturnType<ty
   return filesCompatibility(model, imageModelFiles(model), device);
 }
 
+/** As filesCompatibility, and a model that needs a GPU can't fall back to the CPU. */
+function asrCompatibility(model: AsrModelSpec, device: Awaited<ReturnType<typeof probeDevice>>): CheckResult['compatibility'] {
+  const result = filesCompatibility(model, asrModelFiles(model), device);
+  if (model.gpuOnly && result.processor === 'cpu') {
+    return { compatible: false, processor: 'cpu', reasons: [`${noGpuReason(device)} ${model.name} only runs on a GPU.`] };
+  }
+  return result;
+}
+
 /** Why a model can't load here: too big for the CPU (no usable GPU), or a GPU feature is missing. */
 function incompatible(compatibility: CheckResult['compatibility']): RuntimeError {
   return new RuntimeError(compatibility.processor === 'cpu' ? 'too-big-for-cpu' : 'incompatible-device', compatibility.reasons.join(' '));
@@ -219,7 +228,7 @@ async function check(modelId: string): Promise<CheckResult> {
   const device = await probeDevice();
   if (image) return { device, compatibility: imageCompatibility(image, device) };
   if (speech) return { device, compatibility: filesCompatibility(speech, speechModelFiles(speech), device) };
-  if (asr) return { device, compatibility: filesCompatibility(asr, asrModelFiles(asr), device) };
+  if (asr) return { device, compatibility: asrCompatibility(asr, device) };
   return { device, compatibility: checkCompatibility(requireModel(modelId), device, { cpuOnly: cpuOnly() }) };
 }
 
@@ -531,7 +540,7 @@ async function loadAsr(model: AsrModelSpec, signal: AbortSignal): Promise<LoadRe
   await imageEngine.unload();
   await speechEngine.unload();
   const device = await probeDevice();
-  const compatibility = filesCompatibility(model, asrModelFiles(model), device);
+  const compatibility = asrCompatibility(model, device);
   throwIfCancelled(signal);
   if (!compatibility.compatible) throw incompatible(compatibility);
   const { obtained, sessionMs } = await loadFiles(model, asrModelFiles(model), signal, (files) =>
