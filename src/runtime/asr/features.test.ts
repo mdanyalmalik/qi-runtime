@@ -1,0 +1,76 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
+import fixture from './__fixtures__/whisper-features.json';
+import parakeet from './__fixtures__/parakeet-features.json';
+import { fft, parakeetFeatures, resample, WHISPER_FRAMES, whisperFeatures } from './features';
+
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
+const audio = Float32Array.from(new Int16Array(fromB64(fixture.audio_int16)), (v) => v / 32767);
+
+describe('whisperFeatures (vs transformers’ WhisperFeatureExtractor)', () => {
+  for (const mels of [80, 128]) {
+    it(`matches at ${mels} bands`, () => {
+      const expected = new Float32Array(fromB64(fixture.features[String(mels) as '80' | '128']));
+      const got = whisperFeatures(audio, mels);
+      let worst = 0;
+      for (let m = 0; m < mels; m++) {
+        for (let f = 0; f < fixture.frames; f++) {
+          worst = Math.max(worst, Math.abs(got[m * WHISPER_FRAMES + f]! - expected[m * fixture.frames + f]!));
+        }
+      }
+      expect(worst).toBeLessThan(2e-3);
+    });
+  }
+});
+
+describe('parakeetFeatures (vs transformers’ ParakeetFeatureExtractor)', () => {
+  it('matches', () => {
+    const expected = new Float32Array(fromB64(parakeet.features));
+    const got = parakeetFeatures(audio);
+    expect(got.frames).toBe(parakeet.frames);
+    let worst = 0;
+    for (let i = 0; i < expected.length; i++) worst = Math.max(worst, Math.abs(got.features[i]! - expected[i]!));
+    expect(worst).toBeLessThan(2e-3);
+  });
+});
+
+describe('fft', () => {
+  it('matches a direct DFT at 400 and 512 points', () => {
+    for (const n of [400, 512]) {
+      const re = Float64Array.from({ length: n }, (_, i) => Math.sin(i * 0.37) + (i % 7) * 0.1);
+      const im = new Float64Array(n);
+      const xr = re.slice();
+      fft(re, im);
+      for (const k of [0, 1, 5, 99, n / 2, n - 1]) {
+        let sr = 0;
+        let si = 0;
+        for (let j = 0; j < n; j++) {
+          sr += xr[j]! * Math.cos((-2 * Math.PI * j * k) / n);
+          si += xr[j]! * Math.sin((-2 * Math.PI * j * k) / n);
+        }
+        expect(re[k]).toBeCloseTo(sr, 8);
+        expect(im[k]).toBeCloseTo(si, 8);
+      }
+    }
+  });
+});
+
+describe('resample', () => {
+  it('keeps a 440 Hz tone and its level from 48 kHz to 16 kHz', () => {
+    const input = Float32Array.from({ length: 48000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48000));
+    const out = resample(input, 48000, 16000);
+    expect(out.length).toBe(16000);
+    for (const i of [1000, 5000, 12345]) expect(out[i]!).toBeCloseTo(0.5 * Math.sin((2 * Math.PI * 440 * i) / 16000), 2);
+  });
+});
+
+const TOKENIZER = new URL('../../../exports/asr/whisper-tiny/tokenizer.json', import.meta.url);
+describe.skipIf(!existsSync(TOKENIZER))('Whisper tokenizer decode (vs transformers)', () => {
+  const tokenizer = existsSync(TOKENIZER) ? BpeTokenizer.fromJSON(JSON.parse(readFileSync(TOKENIZER, 'utf8'))) : null;
+  for (const { ids, text } of fixture.decode) {
+    it(JSON.stringify(text), () => {
+      expect(tokenizer!.decode(ids, { skipSpecialTokens: true })).toBe(text);
+    });
+  }
+});

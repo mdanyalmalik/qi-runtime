@@ -12,15 +12,14 @@
 // all of it.
 
 import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep, MemoryCheck } from '../device/device-test';
-import { findImageModel, imageModelBytes } from '../catalogue/image-models';
-import { findModel, weightBytes } from '../catalogue/models';
-import { findSpeechModel, speechModelBytes } from '../catalogue/speech-models';
+import { modelName, modelWeightBytes } from '../catalogue/index';
 import { simulation, workerName } from '../device/simulation';
 import { backgroundDownloadsSupported, backgroundRegistration, downloadInBackground } from './background-download';
 import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
 import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult } from './contract';
 import type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './image/image-engine';
 import type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './speech/speech-engine';
+import type { TranscriptionRequest, TranscriptionResult } from './asr/asr-engine';
 import type { CheckResult, DebugFault, DebugScore, RuntimeStatus, StorageReport, WorkerEvent, WorkerRequest, WorkerResults } from './worker/protocol';
 
 type Pending = {
@@ -30,6 +29,7 @@ type Pending = {
   onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void;
   onImageProgress?: (progress: ImageGenerationProgress) => void;
   onSpeechProgress?: (progress: SpeechGenerationProgress) => void;
+  onTranscriptionProgress?: (text: string) => void;
   onMemoryStep?: (heldBytes: number, nextBytes: number) => void;
 };
 
@@ -384,7 +384,7 @@ export class RuntimeClient {
       });
     };
     report(0);
-    const name = findModel(modelId)?.name ?? findImageModel(modelId)?.name ?? findSpeechModel(modelId)?.name ?? modelId;
+    const name = modelName(modelId) ?? modelId;
     try {
       // Anything going wrong in it (storage blocked, a browser bug) leaves the download to the load, as 'failed' does.
       const outcome = await downloadInBackground(modelId, `Downloading ${name}`, plan, (loaded) => report(loaded), abort.signal).catch(
@@ -462,6 +462,24 @@ export class RuntimeClient {
       new Promise<SpeechGenerationResult>((resolve, reject) => {
         this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onSpeechProgress: onProgress });
         this.post({ kind: 'generate-speech', requestId, request });
+      }),
+    );
+    return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
+  }
+
+  /**
+   * Text from the loaded speech recognition model for 16 kHz mono audio (see asr/features.ts `resample`);
+   * `onText` gets the text so far on long audio.
+   */
+  transcribe(request: TranscriptionRequest, onText?: (text: string) => void): { result: Promise<TranscriptionResult>; cancel: () => void } {
+    const requestId = this.nextId++;
+    const result = this.track(
+      'transcribe',
+      this.status.modelId ?? undefined,
+      new Promise<TranscriptionResult>((resolve, reject) => {
+        this.pending.set(requestId, { resolve: resolve as (v: unknown) => void, reject, onTranscriptionProgress: onText });
+        // The audio is copied, not transferred: callers keep their buffer (live transcription sends it again).
+        this.post({ kind: 'transcribe', requestId, request });
       }),
     );
     return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
@@ -583,6 +601,9 @@ export class RuntimeClient {
       case 'speech-progress':
         this.pending.get(event.requestId)?.onSpeechProgress?.(event.progress);
         return;
+      case 'transcription-progress':
+        this.pending.get(event.requestId)?.onTranscriptionProgress?.(event.text);
+        return;
       case 'device-test-progress':
         this.pending.get(event.requestId)?.onProgress?.(event.step, event.sofar);
         return;
@@ -641,12 +662,3 @@ export function getRuntimeClient(): RuntimeClient {
   return shared;
 }
 
-/** A model's weights (chat: its largest artifact; image and speech: all their files). */
-function modelWeightBytes(modelId: string): number {
-  const chat = findModel(modelId);
-  if (chat) return Math.max(0, ...chat.artifacts.map(weightBytes));
-  const image = findImageModel(modelId);
-  if (image) return imageModelBytes(image);
-  const speech = findSpeechModel(modelId);
-  return speech ? speechModelBytes(speech) : 0;
-}

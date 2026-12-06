@@ -21,6 +21,7 @@ import {
 } from '../../catalogue/models';
 import { findImageModel, IMAGE_MODELS, imageModelFiles, runsInApp, type ImageModelSpec } from '../../catalogue/image-models';
 import { findSpeechModel, SPEECH_MODELS, speechModelFiles, type SpeechModelSpec } from '../../catalogue/speech-models';
+import { ASR_MODELS, asrModelFiles, findAsrModel, type AsrModelSpec } from '../../catalogue/asr-models';
 import { measureMemory, runDeviceTest, type MemoryCheck } from '../../device/device-test';
 import { probeDevice } from '../../device/probe';
 import { ArtifactError, fetchArtifact, hasBackgroundDownload, verifySha256 } from '../../store/fetch-artifact';
@@ -40,6 +41,7 @@ import {
 import { OnnxWebGpuAdapter } from '../onnx/onnx-adapter';
 import { ImageEngine } from '../image/image-engine';
 import { SpeechEngine } from '../speech/speech-engine';
+import { AsrEngine } from '../asr/asr-engine';
 import type {
   CheckResult,
   DebugScore,
@@ -56,7 +58,7 @@ const PROGRESS_INTERVAL_MS = 100;
 /** Speed estimates before this much data are too noisy to show. */
 const MIN_BYTES_FOR_SPEED = 2_000_000;
 
-/** A model whose files the store keeps: chat models, the image models that run, and speech models. */
+/** A model whose files the store keeps: chat models, the image models that run, speech and speech recognition models. */
 interface StoredModel {
   id: string;
   source: ModelSpec['source'];
@@ -65,7 +67,7 @@ interface StoredModel {
   artifacts: { id: string; files: ArtifactFile[] }[];
 }
 
-/** The one artifact of an image or speech model (its ONNX files). */
+/** The one artifact of an image, speech or speech recognition model (its ONNX files). */
 const IMAGE_ARTIFACT = 'onnx';
 
 const STORED: StoredModel[] = [
@@ -79,6 +81,7 @@ const STORED: StoredModel[] = [
     runsInApp(m) ? [{ id: m.id, source: m.source!, files: imageModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m) }] }] : [],
   ),
   ...SPEECH_MODELS.map((m) => ({ id: m.id, source: m.source, files: speechModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: speechModelFiles(m) }] })),
+  ...ASR_MODELS.map((m) => ({ id: m.id, source: m.source, files: asrModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: asrModelFiles(m) }] })),
 ];
 
 // Every file the catalogues use, so the store can delete any they no longer do.
@@ -87,6 +90,7 @@ const events = { onFatal: (err: RuntimeError) => fail(status.modelId, err, true)
 const adapter = new OnnxWebGpuAdapter(events);
 const imageEngine = new ImageEngine();
 const speechEngine = new SpeechEngine();
+const asrEngine = new AsrEngine();
 
 /** An image model that runs in the app (has files), or undefined. */
 function runnableImageModel(modelId: string): ImageModelSpec | undefined {
@@ -99,6 +103,7 @@ async function unloadAll(): Promise<void> {
   await adapter.unload();
   await imageEngine.unload();
   await speechEngine.unload();
+  await asrEngine.unload();
 }
 
 // WebLLM (removed 2026-10-11) kept its downloads in its own OPFS folder: delete them.
@@ -210,9 +215,11 @@ function incompatible(compatibility: CheckResult['compatibility']): RuntimeError
 async function check(modelId: string): Promise<CheckResult> {
   const image = runnableImageModel(modelId);
   const speech = findSpeechModel(modelId);
+  const asr = findAsrModel(modelId);
   const device = await probeDevice();
   if (image) return { device, compatibility: imageCompatibility(image, device) };
   if (speech) return { device, compatibility: filesCompatibility(speech, speechModelFiles(speech), device) };
+  if (asr) return { device, compatibility: filesCompatibility(asr, asrModelFiles(asr), device) };
   return { device, compatibility: checkCompatibility(requireModel(modelId), device, { cpuOnly: cpuOnly() }) };
 }
 
@@ -229,6 +236,9 @@ async function downloadPlan(modelId: string): Promise<DownloadPlan> {
   } else if (speech) {
     stored = speech;
     files = speechModelFiles(speech);
+  } else if (findAsrModel(modelId)) {
+    stored = findAsrModel(modelId)!;
+    files = asrModelFiles(stored as AsrModelSpec);
   } else {
     const model = requireModel(modelId);
     const compatibility = checkCompatibility(model, await probeDevice(), { cpuOnly: cpuOnly() });
@@ -292,6 +302,13 @@ async function doLoad(modelId: string, signal: AbortSignal, artifactOverride?: s
     if (speech) {
       setStatus({ state: 'checking', modelId, progress: { phase: 'checking' } });
       const result = await loadSpeech(speech, signal);
+      setStatus({ state: 'ready', modelId, load: result });
+      return result;
+    }
+    const asr = findAsrModel(modelId);
+    if (asr) {
+      setStatus({ state: 'checking', modelId, progress: { phase: 'checking' } });
+      const result = await loadAsr(asr, signal);
       setStatus({ state: 'ready', modelId, load: result });
       return result;
     }
@@ -458,6 +475,7 @@ async function loadFiles(
 async function loadImage(model: ImageModelSpec, signal: AbortSignal): Promise<LoadResult> {
   await adapter.unload();
   await speechEngine.unload();
+  await asrEngine.unload();
   const device = await probeDevice();
   const compatibility = imageCompatibility(model, device);
   throwIfCancelled(signal);
@@ -484,6 +502,7 @@ async function loadImage(model: ImageModelSpec, signal: AbortSignal): Promise<Lo
 async function loadSpeech(model: SpeechModelSpec, signal: AbortSignal): Promise<LoadResult> {
   await adapter.unload();
   await imageEngine.unload();
+  await asrEngine.unload();
   const device = await probeDevice();
   const compatibility = filesCompatibility(model, speechModelFiles(model), device);
   throwIfCancelled(signal);
@@ -493,6 +512,33 @@ async function loadSpeech(model: SpeechModelSpec, signal: AbortSignal): Promise<
   );
   if (signal.aborted) {
     await speechEngine.unload();
+    throwIfCancelled(signal);
+  }
+  return {
+    processor: compatibility.processor ?? 'gpu',
+    modelId: model.id,
+    artifactId: IMAGE_ARTIFACT,
+    engine: 'onnx-webgpu',
+    precision: model.precision,
+    downloadedBytes: obtained.downloadedBytes,
+    timings: { ...obtained.timings, sessionMs, validateMs: 0 },
+  };
+}
+
+/** Downloads (or reads) a speech recognition model's files and creates its sessions. */
+async function loadAsr(model: AsrModelSpec, signal: AbortSignal): Promise<LoadResult> {
+  await adapter.unload();
+  await imageEngine.unload();
+  await speechEngine.unload();
+  const device = await probeDevice();
+  const compatibility = filesCompatibility(model, asrModelFiles(model), device);
+  throwIfCancelled(signal);
+  if (!compatibility.compatible) throw incompatible(compatibility);
+  const { obtained, sessionMs } = await loadFiles(model, asrModelFiles(model), signal, (files) =>
+    asrEngine.load(model, files, compatibility.processor ?? 'gpu'),
+  );
+  if (signal.aborted) {
+    await asrEngine.unload();
     throwIfCancelled(signal);
   }
   return {
@@ -756,6 +802,26 @@ async function generateSpeech(requestId: number, msg: Extract<WorkerRequest, { k
   }
 }
 
+async function transcribe(requestId: number, msg: Extract<WorkerRequest, { kind: 'transcribe' }>) {
+  if (status.state !== 'ready' || !status.load || asrEngine.modelId !== status.modelId) {
+    throw new RuntimeError('not-loaded', 'Load the model first.');
+  }
+  if (activeGeneration !== null) throw new RuntimeError('busy', 'A transcription is already running.');
+  const ready = status;
+  activeGeneration = requestId;
+  setStatus({ ...ready, state: 'generating' });
+  try {
+    return await asrEngine.transcribe(msg.request, (text) => {
+      const event: WorkerEvent = { kind: 'transcription-progress', requestId, text };
+      self.postMessage(event);
+    });
+  } finally {
+    activeGeneration = null;
+    const state = currentStatus().state;
+    if (state === 'generating' || state === 'stopping') setStatus({ ...ready, state: 'ready' });
+  }
+}
+
 async function handle(msg: WorkerRequest): Promise<void> {
   switch (msg.kind) {
     case 'check':
@@ -772,11 +838,14 @@ async function handle(msg: WorkerRequest): Promise<void> {
       return respond(msg.requestId, () => generateImage(msg.requestId, msg));
     case 'generate-speech':
       return respond(msg.requestId, () => generateSpeech(msg.requestId, msg));
+    case 'transcribe':
+      return respond(msg.requestId, () => transcribe(msg.requestId, msg));
     case 'cancel':
       if (activeGeneration === msg.targetRequestId && status.state === 'generating') {
         adapter.cancel();
         imageEngine.cancel();
         speechEngine.cancel();
+        asrEngine.cancel();
         setStatus({ ...status, state: 'stopping' });
       }
       return;
