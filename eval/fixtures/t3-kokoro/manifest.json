@@ -1,0 +1,35 @@
+{
+ "model": "kokoro-82m",
+ "runtime": "baseline-extensibility (c6c2866)",
+ "settings": {
+  "voice": "af_heart",
+  "speed": 1
+ },
+ "clips": [
+  {
+   "text": "The quick brown fox jumps over the lazy dog.",
+   "file": "clip-0.f32",
+   "sampleRate": 24000,
+   "samples": 77400
+  },
+  {
+   "text": "Good morning, and welcome to the show.",
+   "file": "clip-1.f32",
+   "sampleRate": 24000,
+   "samples": 63600
+  },
+  {
+   "text": "Today we are talking about lighthouses and the people who kept them.",
+   "file": "clip-2.f32",
+   "sampleRate": 24000,
+   "samples": 101400
+  },
+  {
+   "text": "Thank you for listening.",
+   "file": "clip-3.f32",
+   "sampleRate": 24000,
+   "samples": 43800
+  }
+ ],
+ "repeatMaxAbsDiff": 0
+}

@@ -1,0 +1,7 @@
+{
+  "turns": [
+    { "role": "system", "content": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant." },
+    { "role": "user", "content": "Explain in two sentences why the sky is blue." }
+  ],
+  "sampling": "greedy (temperature 0), no repetition penalty"
+}

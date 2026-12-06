@@ -106,3 +106,20 @@ Add batched speech generation to the library: one request with several texts, fo
   changed are recorded but are not the success measure.
 - Regressions: the runtime's test suite, and the T1 checks against the built-in path.
 - Execution performance: real-time factor (T1, T3) and tokens per second (T2), as context only.
+
+## Amendments (before any run)
+
+Each found while preparing fixtures, before any agent run; the task requirements themselves are unchanged.
+
+1. 2026-12-06, T1 fixtures: the clips are LibriSpeech **validation** (clean), from hf-internal-testing/
+   librispeech_asr_dummy, not test-clean (the evaluation clips the runtime's speech-recognition work already used).
+   Files: eval/fixtures/librispeech-{0..4}.wav with eval/fixtures/librispeech.json; the long clip is eval/fixtures/
+   long.wav (47 s, the next clips concatenated).
+2. 2026-12-06, T2 reference: "checked against transformers on the original weights for the first 8 tokens" can't
+   hold: both 4-bit graphs of onnx-community/Qwen2.5-0.5B-Instruct (q4f16 and q4) leave transformers' float32 greedy
+   path after 2 tokens (quantization, not a defect: eval/fixtures/t2-reference.json records both). The criterion is
+   the ONNX Runtime CPU reference on the same q4f16 graph, as stated; the transformers comparison is reported only.
+   (The modified runtime on WebGPU matched the CPU reference for all 24 tokens on both graphs in a probe.)
+3. 2026-12-06, T3 interface: check 3 needs the single-text path, so the page also exposes
+   `evalApi.speakOne(text) -> { sampleRate, samples }` calling the library's existing `generateSpeech`. Reference clips:
+   eval/fixtures/t3-kokoro/ (voice af_heart, speed 1, recorded on the baseline; a repeat gave identical samples).
