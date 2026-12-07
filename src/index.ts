@@ -25,6 +25,9 @@ export {
   type RuntimeErrorInfo,
 } from './runtime/contract';
 export type { ImageGenerationProgress, ImageGenerationRequest, ImageGenerationResult } from './runtime/image/image-engine';
+// Load options for image models: LoRA adapters (`options.loras`) and the accelerator (`options.accelerator`).
+export { LORA_OPTION, type LoraInput, type LoraReport } from './runtime/image/lora';
+export { ACCELERATOR_OPTION, ACCELERATORS, hasWebnn, recommendsWebnn, type Accelerator } from './runtime/onnx/webnn';
 export type { SpeechGenerationProgress, SpeechGenerationRequest, SpeechGenerationResult } from './runtime/speech/speech-engine';
 export type { TranscriptionRequest, TranscriptionResult } from './runtime/asr/asr-engine';
 

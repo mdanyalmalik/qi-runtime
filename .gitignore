@@ -9,6 +9,7 @@ exports/
 # Python environments and downloaded/reference model files for the export and reference tools.
 tools/export/.venv/
 tools/export/.cache/
+tools/export/out/
 tools/reference/.venv/
 tools/reference/.cache/
 # Local helper scripts (Hugging Face uploads and the like), with their logs.

@@ -30,9 +30,12 @@ import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import { ClipTokenizer } from '../../tokenizer/clip-tokenizer';
 import { UnigramTokenizer } from '../../tokenizer/unigram-tokenizer';
 import { RuntimeError, type PipelineOptions } from '../contract';
-import type { ByteSource } from '../onnx/external-weights';
+import { addLowRankBranches, type ByteSource } from '../onnx/external-weights';
 import { createGraphSession } from '../onnx/onnx-adapter';
+import { acceleratorOption, webnnContext, type Accelerator, type ResolvedAccelerator } from '../onnx/webnn';
+import { adapterLayers, adapterRole, LORA_OPTION, planBranches, readSafetensors, targetsFor, type LoraInput, type LoraReport } from './lora';
 import { getOrt } from '../onnx/ort-env';
+import { latentTokens, referenceArea, referencePixels, referenceTime } from './references';
 import { flux2PromptIds, flux3PromptIds, janusPromptIds, zImagePromptIds } from './prompts';
 import {
   alphasCumprod,
@@ -54,6 +57,11 @@ import {
 export interface ImageGenerationRequest {
   prompt: string;
   settings: ImageSettings;
+  /**
+   * Images to edit or take from, for models that take them (ImageModelSpec.edit): the prompt says what to do with
+   * them ("make it night", "the cat from image 1 on the sofa from image 2").
+   */
+  images?: Blob[];
   /**
    * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
    * runtime untouched; pipelines ignore options they don't know.
@@ -82,6 +90,8 @@ export interface ImageGenerationResult {
 export interface ImageFileSource {
   source(file: ArtifactFile): ByteSource;
   bytes(file: ArtifactFile): Uint8Array<ArrayBuffer>;
+  /** Keeps the files readable after loading (WebNN reads them again per input size); returns the release. */
+  keepOpen?(): () => void;
 }
 
 type FloatType = 'float32' | 'float16';
@@ -126,45 +136,97 @@ export class ImageEngine {
     return this.loaded?.model.id ?? null;
   }
 
-  /** `processor` 'cpu': ONNX Runtime's WebAssembly engine instead of WebGPU (devices without a usable GPU). */
   /** Pipeline-specific options the loaded model was loaded with (RuntimeClient.load's `options`). */
   loadOptions: PipelineOptions = {};
+  /** What the loaded model's graphs run on, when WebNN (see onnx/webnn.ts). */
+  accelerator: Exclude<ResolvedAccelerator, 'webgpu'> | null = null;
+  /** The loaded model's LoRA adapters (see lora.ts). */
+  adapters: LoraReport[] = [];
+  /** Releases the model's files when WebNN kept them open. */
+  private releaseFiles: (() => void) | null = null;
 
+  /**
+   * `processor` 'cpu': ONNX Runtime's WebAssembly engine instead of WebGPU (devices without a usable GPU).
+   * `options.accelerator` (webnn.ts): WebNN instead of WebGPU; `options.loras` (lora.ts): adapters for the denoiser.
+   */
   async load(model: ImageModelSpec, files: ImageFileSource, processor: 'gpu' | 'cpu' = 'gpu', options: PipelineOptions = {}): Promise<{ sessionMs: number }> {
     this.loadOptions = options;
     await this.unload();
     const pipeline = model.pipeline!;
     const start = performance.now();
+    const choice = acceleratorOption(options);
+    const accelerator = processor === 'gpu' && pipeline.kind !== 'janus' ? resolveAccelerator(choice) : 'webgpu';
+    let webnn: { deviceType: 'gpu' | 'npu'; context: unknown } | undefined;
+    if (accelerator !== 'webgpu') {
+      const deviceType = accelerator === 'webnn-npu' ? 'npu' : 'gpu';
+      const context = await webnnContext(deviceType);
+      if (context) webnn = { deviceType, context };
+      else
+        throw new RuntimeError('accelerator-unavailable', `This browser can’t run models with WebNN on the ${deviceType.toUpperCase()}.`, false);
+    }
+    const adapters = await readAdapters(model, pipeline, options);
     const loaded: Loaded = { model, pipeline, sessions: new Map(), ...tokenizers(pipeline, files) };
     let device: GPUDevice | null = null;
     if (processor === 'gpu') {
       try {
         device = await getGpuDevice();
       } catch (err) {
-        throw new RuntimeError('load-failed', `The GPU could not be opened: ${message(err)}`, true);
+        // With WebNN the WebGPU device is only the fallback for graphs WebNN can't compile.
+        if (!webnn) throw new RuntimeError('load-failed', `The GPU could not be opened: ${message(err)}`, true);
       }
     }
+    let reports: LoraReport[] = [];
+    const role = adapters.length ? adapterRole(pipeline) : null;
+    const graphEdit = role
+      ? (graph: Uint8Array<ArrayBuffer>) =>
+          addLowRankBranches(graph, (layers) => {
+            const planned = planBranches(layers, adapters, targetsFor(pipeline.kind));
+            reports = planned.reports;
+            const none = planned.reports.find((r) => r.applied === 0);
+            if (none)
+              throw new RuntimeError(
+                'invalid-adapter',
+                `The adapter ${none.name} doesn’t fit ${model.name}: none of its ${none.layers} layers match the model’s` +
+                  (none.unmatched.length ? ` (for example ${none.unmatched.slice(0, 2).join(', ')})` : '') +
+                  '. It may be for another model.',
+                false,
+              );
+            return planned.branches;
+          })
+      : undefined;
+    if (webnn) this.releaseFiles = files.keepOpen?.() ?? null;
     try {
       // Smallest first, so a failure shows before the large graphs are read.
       const graphs = Object.entries(imageGraphs(pipeline)).sort(([, a], [, b]) => bytesOf(a) - bytesOf(b));
-      for (const [role, g] of graphs) {
+      for (const [graphRole, g] of graphs) {
         const data = Object.fromEntries((g.data ?? []).map((f) => [fileName(f), files.source(f)]));
         // Janus's KV cache stays on the GPU between tokens.
-        const gpuOutputs = pipeline.kind === 'janus' && role === 'languageModel' ? kvNames(pipeline.layers, 'present') : [];
+        const gpuOutputs = pipeline.kind === 'janus' && graphRole === 'languageModel' ? kvNames(pipeline.layers, 'present') : [];
         loaded.sessions.set(
-          role,
+          graphRole,
           await createGraphSession(files.source(g.graph), device, data, gpuOutputs, {
             matMulNBitsAccuracy: g.matMulNBitsAccuracy,
             optimization: g.optimization,
             freeDimensions: g.freeDimensions,
             quantizeWeights: g.quantizeWeights,
             computeFloat32: g.computeFloat32,
+            webnn,
+            // Small graphs keep a session per size (the decoder's last attention chunk is smaller than the others).
+            keepSizes: bytesOf(g) > 500e6 ? 1 : 4,
+            label: graphRole,
+            graphEdit: graphRole === role ? graphEdit : undefined,
           }),
         );
       }
       this.loaded = loaded;
+      this.accelerator = webnn && accelerator !== 'webgpu' ? accelerator : null;
+      this.adapters = reports;
     } catch (err) {
       await release(loaded);
+      const releaseFiles = this.releaseFiles;
+      this.releaseFiles = null;
+      releaseFiles?.();
+      if (err instanceof RuntimeError) throw err;
       if (OUT_OF_MEMORY.test(message(err))) {
         throw new RuntimeError(
           'out-of-memory',
@@ -172,7 +234,8 @@ export class ImageEngine {
           true,
         );
       }
-      throw new RuntimeError('load-failed', `The model could not be loaded on the ${processor === 'cpu' ? 'CPU' : 'GPU'}: ${message(err)}`, true);
+      const on = webnn ? `with WebNN (${webnn.deviceType.toUpperCase()})` : processor === 'cpu' ? 'on the CPU' : 'on the GPU';
+      throw new RuntimeError('load-failed', `The model could not be loaded ${on}: ${message(err)}`, true);
     }
     return { sessionMs: performance.now() - start };
   }
@@ -184,10 +247,24 @@ export class ImageEngine {
   async unload(): Promise<void> {
     const loaded = this.loaded;
     this.loaded = null;
+    this.accelerator = null;
+    this.adapters = [];
     if (loaded) await release(loaded);
+    this.releaseFiles?.();
+    this.releaseFiles = null;
   }
 
   async generate(request: ImageGenerationRequest, onProgress: (p: ImageGenerationProgress) => void): Promise<ImageGenerationResult> {
+    try {
+      return await this.generateOnce(request, onProgress);
+    } catch (err) {
+      // WebNN compiles at the first image of each size: say so when that's what failed.
+      if (!this.accelerator || !(err instanceof RuntimeError) || err.code !== 'generation-failed') throw err;
+      throw new RuntimeError('generation-failed', `${err.message} (with WebNN; choose WebGPU under Advanced to run it there)`, true);
+    }
+  }
+
+  private async generateOnce(request: ImageGenerationRequest, onProgress: (p: ImageGenerationProgress) => void): Promise<ImageGenerationResult> {
     const loaded = this.loaded;
     if (!loaded) throw new RuntimeError('not-loaded', 'Load the model first.');
     this.cancelRequested = false;
@@ -1126,21 +1203,67 @@ class Flux2Run implements ImageRun {
       attention_mask: new this.ort.Tensor('int64', BigInt64Array.from(mask, BigInt), [1, FLUX2_TEXT_TOKENS]),
     });
     this.context = out.ctx as Tensor;
+    await this.encodeReferences();
+  }
+
+  /** Reference images (editing): their latent tokens and positions, after the new image's (references.ts). */
+  private references: { tokens: Uint16Array; ids: Float32Array; count: number } | null = null;
+
+  private async encodeReferences(): Promise<void> {
+    const images = this.request.images ?? [];
+    if (images.length === 0) return;
+    const encoder = this.loaded.sessions.get('vaeEncoder');
+    if (!encoder) throw new RuntimeError('generation-failed', `${this.loaded.model.name} can’t take images.`);
+    const max = this.loaded.model.edit?.maxImages ?? 1;
+    if (images.length > max) throw new RuntimeError('generation-failed', `${this.loaded.model.name} takes at most ${max} images.`);
+    const tokens: Float32Array[] = [];
+    const ids: Float32Array[] = [];
+    for (const [i, image] of images.entries()) {
+      if (this.cancelled()) throw new RuntimeError('cancelled', 'Generation was stopped.');
+      let pixels;
+      try {
+        pixels = await referencePixels(image, referenceArea(this.width * this.height, images.length));
+      } catch (err) {
+        throw new RuntimeError('generation-failed', `Image ${i + 1} couldn’t be read: ${message(err)}`);
+      }
+      const out = await encoder.run({ image: new this.ort.Tensor('float32', pixels.data, [1, 3, pixels.height, pixels.width]) });
+      const latents = readFloats(out.latents as Tensor);
+      disposeExcept(out, []);
+      const packed = latentTokens(latents, FLUX2_CHANNELS, pixels.height / 16, pixels.width / 16, referenceTime(i));
+      tokens.push(packed.tokens);
+      ids.push(packed.ids);
+    }
+    const join = (parts: Float32Array[]) => {
+      const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+      parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+      return all;
+    };
+    const allTokens = join(tokens);
+    this.references = { tokens: toHalf(allTokens), ids: join(ids), count: allTokens.length / FLUX2_CHANNELS };
   }
 
   async step(i: number): Promise<void> {
-    const imageIds = new Float32Array(this.tokens * 4);
+    const refs = this.references;
+    const total = this.tokens + (refs?.count ?? 0);
+    const imageIds = new Float32Array(total * 4);
     for (let h = 0, k = 0; h < this.latentH; h++) for (let w = 0; w < this.latentW; w++, k += 4) imageIds.set([0, h, w, 0], k);
+    const x = new Uint16Array(total * FLUX2_CHANNELS);
+    x.set(toHalf(this.x));
+    if (refs) {
+      imageIds.set(refs.ids, this.tokens * 4);
+      x.set(refs.tokens, this.tokens * FLUX2_CHANNELS);
+    }
     const textIds = new Float32Array(FLUX2_TEXT_TOKENS * 4);
     for (let t = 0; t < FLUX2_TEXT_TOKENS; t++) textIds[t * 4 + 3] = t;
     const out = await this.session('transformer').run({
-      x: new this.ort.Tensor('float16', toHalf(this.x), [1, this.tokens, FLUX2_CHANNELS]),
-      x_ids: new this.ort.Tensor('float32', imageIds, [1, this.tokens, 4]),
+      x: new this.ort.Tensor('float16', x, [1, total, FLUX2_CHANNELS]),
+      x_ids: new this.ort.Tensor('float32', imageIds, [1, total, 4]),
       timesteps: new this.ort.Tensor('float16', toHalf([this.schedule[i]!]), [1]),
       ctx: this.context!,
       ctx_ids: new this.ort.Tensor('float32', textIds, [1, FLUX2_TEXT_TOKENS, 4]),
     });
-    const pred = readFloats(out.pred as Tensor);
+    // The predictions for the reference tokens are dropped.
+    const pred = readFloats(out.pred as Tensor).subarray(0, this.tokens * FLUX2_CHANNELS);
     disposeExcept(out, []);
     const dt = this.schedule[i + 1]! - this.schedule[i]!;
     this.x = this.x.map((v, k) => v + dt * pred[k]!);
@@ -1304,6 +1427,32 @@ function halfBits(data: ArrayLike<number>): Uint16Array {
 /** KV tensor names of a language model's layers: `<prefix>.<i>.key` and `.value`. */
 function kvNames(layers: number, prefix: 'past_key_values' | 'present'): string[] {
   return Array.from({ length: layers }, (_, i) => [`${prefix}.${i}.key`, `${prefix}.${i}.value`]).flat();
+}
+
+/** The accelerator chosen: WebNN when asked for (a browser without it fails the load, rather than run elsewhere). */
+function resolveAccelerator(choice: Accelerator): ResolvedAccelerator {
+  return choice === 'auto' ? 'webgpu' : choice;
+}
+
+/** The LoRA adapters in the load options, read (lora.ts). */
+async function readAdapters(model: ImageModelSpec, pipeline: ImagePipeline, options: PipelineOptions) {
+  const inputs = (options[LORA_OPTION] ?? []) as LoraInput[];
+  if (!Array.isArray(inputs) || inputs.length === 0) return [];
+  if (!model.lora || !adapterRole(pipeline))
+    throw new RuntimeError('invalid-adapter', `${model.name} doesn’t take LoRA adapters.`, false);
+  return Promise.all(
+    inputs.map(async (input) => {
+      const data = input.data;
+      const bytes =
+        data instanceof Uint8Array ? data : new Uint8Array(data instanceof ArrayBuffer ? data : await (data as Blob).arrayBuffer());
+      try {
+        const read = adapterLayers(readSafetensors(bytes));
+        return { name: input.name, strength: Number.isFinite(input.strength) ? input.strength! : 1, ...read };
+      } catch (err) {
+        throw new RuntimeError('invalid-adapter', `The adapter ${input.name} couldn’t be read: ${message(err)}`, false);
+      }
+    }),
+  );
 }
 
 function tokenizers(pipeline: ImagePipeline, files: ImageFileSource): Pick<Loaded, 'clip' | 'clip2' | 'qwen' | 't5'> {

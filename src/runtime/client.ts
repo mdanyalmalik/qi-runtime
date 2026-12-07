@@ -19,6 +19,7 @@ import { addRegistrations, type ModelRegistration } from '../catalogue/registry'
 import { validateModels } from '../catalogue/validate';
 import { configureDatabase, DEFAULT_DATABASE, DEFAULT_MODELS_FOLDER } from '../store/db';
 import type { RuntimeOptions } from './options';
+import { optionsKey } from './options-key';
 import { TASK_STEPS, type TaskHandle, type TaskName, type TaskProgress, type TaskRequest, type TaskResult } from './tasks';
 import { Breadcrumbs, interruptedDownload, killedForMemory, type Breadcrumb, type RiskyStep } from './breadcrumbs';
 import { RuntimeError, type GenerationRequest, type GenerationResult, type LoadResult, type PipelineOptions } from './contract';
@@ -304,7 +305,7 @@ export class RuntimeClient {
       loaded?.modelId === modelId &&
       (!options.artifact || loaded.artifactId === options.artifact) &&
       !loaded.streamedExperts === !streamExperts &&
-      JSON.stringify(this.loadedOptions) === JSON.stringify(pipelineOptions);
+      optionsKey(this.loadedOptions) === optionsKey(pipelineOptions);
     if (this.status.needsRestart || (this.ranModel && !alreadyLoaded && this.idle())) this.restart();
     this.requestPersistence();
     const attempt = () =>

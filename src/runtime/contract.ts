@@ -64,7 +64,11 @@ export type RuntimeErrorCode =
   /** A request for a task the runtime has no handler for (see tasks.ts). */
   | 'unknown-task'
   /** A registered model spec is invalid (see catalogue/validate.ts). */
-  | 'invalid-model-spec';
+  | 'invalid-model-spec'
+  /** A LoRA adapter couldn't be read, or matches no layer of the model (see image/lora.ts). */
+  | 'invalid-adapter'
+  /** The chosen accelerator (WebNN on a GPU or NPU) isn't available in this browser (see onnx/webnn.ts). */
+  | 'accelerator-unavailable';
 
 export interface RuntimeErrorInfo {
   code: RuntimeErrorCode;
@@ -132,6 +136,10 @@ export interface LoadResult {
   timings: LoadTimings;
   /** A mixture of experts running from storage: its experts are read as needed, with this much GPU memory for them. */
   streamedExperts?: { cacheBytes: number };
+  /** What runs the graphs, when not WebGPU (or the CPU): WebNN on a GPU or NPU (see onnx/webnn.ts). */
+  accelerator?: 'webnn-gpu' | 'webnn-npu';
+  /** LoRA adapters applied (image models; see image/lora.ts). */
+  adapters?: { name: string; applied: number; layers: number; skipped: number }[];
 }
 
 export interface GenerationOptions {

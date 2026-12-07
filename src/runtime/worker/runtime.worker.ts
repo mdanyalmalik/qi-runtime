@@ -8,6 +8,7 @@
 // of GPU memory, WebAssembly crash) mark the status `needsRestart`; the client
 // then replaces this worker before the next load.
 
+import { optionsKey } from '../options-key';
 import {
   artifactFiles,
   artifactUrl,
@@ -171,7 +172,7 @@ let loading: { modelId: string; artifactId?: string; streamed: boolean; options:
 let loadedOptions: PipelineOptions = {};
 
 function sameOptions(a: PipelineOptions, b: PipelineOptions): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return optionsKey(a) === optionsKey(b);
 }
 let activeGeneration: number | null = null;
 /** The engine serving the running task (Cancel goes to it). */
@@ -522,6 +523,11 @@ async function loadOnnx(model: ModelSpec, artifact: OnnxArtifact, signal: AbortS
 interface EngineFiles {
   bytes(file: ArtifactFile): Uint8Array<ArrayBuffer>;
   source(file: ArtifactFile): ByteSource;
+  /**
+   * Keeps the files open (and the model's lock held) after loading, for an engine that reads them later (WebNN's
+   * sessions, created per input size); call the function returned when done with them.
+   */
+  keepOpen?(): () => void;
 }
 
 /**
@@ -536,7 +542,11 @@ async function loadFiles(
 ): Promise<{ obtained: Obtained; sessionMs: number }> {
   // Graphs and weights are read tensor by tensor while ONNX Runtime loads them, never whole; tokenizers whole.
   const onDisk = new Set(files.filter((f) => !/\.(json|txt)$/.test(f.path)));
-  const run = async (obtained: Obtained, source: (file: ArtifactFile) => Uint8Array<ArrayBuffer> | ByteSource) => {
+  const run = async (
+    obtained: Obtained,
+    source: (file: ArtifactFile) => Uint8Array<ArrayBuffer> | ByteSource,
+    keepOpen?: () => () => void,
+  ) => {
     throwIfCancelled(signal);
     reportProgress(stored.id, { phase: 'loading' });
     const { sessionMs } = await start({
@@ -545,29 +555,43 @@ async function loadFiles(
         const s = source(file);
         return s instanceof Uint8Array ? { size: s.byteLength, read: (o: number, n: number) => s.subarray(o, o + n) } : s;
       },
+      keepOpen: keepOpen ?? (() => () => {}),
     });
     return { obtained, sessionMs };
   };
-  return (await store.init())
-    ? await store.withLock(
+  if (!(await store.init())) return obtainInMemory(stored, files, signal).then((obtained) => run(obtained, (file) => obtained.bytes[files.indexOf(file)]!));
+  // The lock is held (and the files open) until loading is done, or while the engine keeps reading them.
+  return new Promise((resolve, reject) => {
+    store
+      .withLock(
         stored,
         async () => {
           const obtained = await obtainSaved(stored, files, signal, onDisk);
           const readers = new Map<ArtifactFile, ByteSource & { close(): void }>();
+          let kept: Promise<void> | null = null;
+          const keepOpen = () => {
+            let done!: () => void;
+            kept = new Promise<void>((r) => (done = r));
+            return done;
+          };
           try {
             for (const file of onDisk) readers.set(file, await store.openReader(stored, file));
-            return await run(obtained, (file) => readers.get(file) ?? obtained.bytes[files.indexOf(file)]!);
+            resolve(await run(obtained, (file) => readers.get(file) ?? obtained.bytes[files.indexOf(file)]!, keepOpen));
+            if (kept) await kept;
           } finally {
             for (const reader of readers.values()) reader.close();
           }
         },
         { signal, onWaiting: () => reportProgress(stored.id, { phase: 'waiting' }) },
       )
-    : await obtainInMemory(stored, files, signal).then((obtained) => run(obtained, (file) => obtained.bytes[files.indexOf(file)]!));
+      .catch(reject);
+  });
 }
 
 /** Downloads (or reads) an image model's files and creates its sessions. One model runs at a time. */
 async function loadImage(model: ImageModelSpec, signal: AbortSignal, options: PipelineOptions): Promise<LoadResult> {
+  // Before the files are opened: a model loaded with WebNN keeps its files open and their lock held.
+  await imageEngine.unload();
   await adapter.unload();
   await speechEngine.unload();
   await asrEngine.unload();
@@ -590,6 +614,10 @@ async function loadImage(model: ImageModelSpec, signal: AbortSignal, options: Pi
     precision: model.precision ?? 'fp16',
     downloadedBytes: obtained.downloadedBytes,
     timings: { ...obtained.timings, sessionMs, validateMs: 0 },
+    ...(imageEngine.accelerator && { accelerator: imageEngine.accelerator }),
+    ...(imageEngine.adapters.length > 0 && {
+      adapters: imageEngine.adapters.map((r) => ({ name: r.name, applied: r.applied, layers: r.layers, skipped: r.unmatchedCount + r.textEncoder })),
+    }),
   };
 }
 

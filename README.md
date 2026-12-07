@@ -110,6 +110,31 @@ client is created: the store deletes saved files that no known model uses when i
 
 Load and request objects take `pipelineOptions`, passed untouched to the pipeline that runs the model.
 
+### Image models: LoRA, WebNN, editing
+
+```ts
+await client.load('flux2-klein-4b', {
+  options: {
+    loras: [{ name: 'pixel-art', data: file, strength: 0.8 }], // .safetensors: PEFT/diffusers, kohya or ComfyUI layout
+    accelerator: 'webnn-gpu', // 'auto' (default: WebGPU) | 'webgpu' | 'webnn-gpu' | 'webnn-npu'
+  },
+});
+client.generateImage({ prompt: 'the cat from image 1 on the sofa from image 2', settings, images: [cat, sofa] });
+```
+
+- **LoRA** (models with `lora: true`): each adapter layer becomes a low-rank branch beside the model's own layer as it
+  loads, so it works on 4-bit layers too. A load reports how many layers each adapter matched (`LoadResult.adapters`);
+  an adapter that matches none fails the load (`invalid-adapter`). Text-encoder layers and convolutions are skipped.
+- **WebNN** runs the graphs through the browser's WebNN instead of WebGPU: on Windows that is Windows ML, which uses
+  OpenVINO on Intel GPUs and NPUs (the only way a web page reaches OpenVINO). It runs only when chosen;
+  `recommendsWebnn()` says where it's likely to help (Intel GPUs on Windows). WebNN compiles each graph for fixed
+  sizes, so the first image at a size takes longer; graphs run in float32 there (Core ML accumulates a float16 graph
+  in float16, which turns a UNet's output to noise), converted at the session's inputs and outputs. A graph WebNN
+  can't compile runs on WebGPU instead. Backends may expand 4-bit weights to full precision: FLUX.2 klein on macOS
+  ran out of memory on WebNN.
+- **Editing** (models with `edit`, FLUX.2 klein): up to `edit.maxImages` reference images, encoded by the VAE and
+  given to the transformer beside the new image, as diffusers' Flux2KleinPipeline does.
+
 ### Your application's data
 
 Keep it in stores of your own: `defineDatabase(() => 'my-app', [{ name: 'notes', keyPath: 'id' }])` gives
