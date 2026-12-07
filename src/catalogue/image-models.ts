@@ -293,7 +293,7 @@ export interface ImageModelSpec {
    */
   reference?: { fixedMs: number; perStepMs: number; computeGflops: number };
   /** WebGPU features the files need (fp16 maths inside). */
-  requiredGpuFeatures?: GPUFeatureName[];
+  requiredGpuFeatures?: string[];
   /** Only in development builds (licence not yet cleared for the public app). */
   devOnly?: boolean;
   /**
@@ -2878,10 +2878,13 @@ export function findImageModel(id: string): ImageModelSpec | undefined {
   return IMAGE_MODELS.find((m) => m.id === id) ?? findRegistered('image', id);
 }
 
-/** A model that runs in the app (not a preview). */
-export function runsInApp(model: ImageModelSpec): boolean {
+/** A model the runtime can run (not a preview entry with placeholder output). */
+export function isRunnable(model: ImageModelSpec): boolean {
   return model.pipeline !== undefined && model.source !== undefined;
 }
+
+/** The image models the runtime can run (IMAGE_MODELS also lists previews of models it can't run yet). */
+export const RUNNABLE_IMAGE_MODELS: readonly ImageModelSpec[] = IMAGE_MODELS.filter(isRunnable);
 
 /** Every file of a model that runs: tokenizers and small graphs first, the largest last. */
 export function imageModelFiles(model: ImageModelSpec): ArtifactFile[] {
@@ -2910,7 +2913,7 @@ export function imageModelBytes(model: ImageModelSpec): number {
   return imageModelFiles(model).reduce((n, f) => n + f.sizeBytes, 0);
 }
 
-export function defaultSettings(model: ImageModelSpec): ImageSettings {
+export function defaultImageSettings(model: ImageModelSpec): ImageSettings {
   const settings: ImageSettings = {};
   for (const input of model.inputs) {
     if (input.kind === 'text') settings[input.id] = '';

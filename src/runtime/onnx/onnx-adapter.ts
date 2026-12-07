@@ -259,6 +259,7 @@ export interface AdapterEvents {
 }
 
 /** Failures that browsers can't trigger on demand, simulated for development testing. */
+/** Failures the adapter can simulate (development; protocol.ts DebugFault lists the same, without importing this module). */
 export type AdapterFault = 'device-lost' | 'wasm-crash' | 'hang';
 
 export class OnnxWebGpuAdapter implements RuntimeAdapter {

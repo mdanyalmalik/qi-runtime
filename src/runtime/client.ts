@@ -38,7 +38,7 @@ type Pending = {
   onMemoryStep?: (heldBytes: number, nextBytes: number) => void;
 };
 
-/** A finished load or reply, reported so performance can be recorded (see src/recommend/). */
+/** A finished load or reply, reported so performance can be recorded (see src/recommend/). @internal */
 export type Measurement =
   | { kind: 'load'; modelId: string; ok: true; result: LoadResult }
   | { kind: 'load'; modelId: string; ok: false; errorCode: string }
@@ -47,6 +47,14 @@ export type Measurement =
   | { kind: 'image'; modelId: string; settings: ImageGenerationRequest['settings']; ok: boolean; errorCode?: string };
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** RuntimeClient.load's options. */
+export interface LoadOptions {
+  /** Options for the model's pipeline: for image models, ImageLoadOptions (LoRA adapters, the accelerator). */
+  pipelineOptions?: PipelineOptions;
+  /** Development builds: forces a particular build of a chat model (not recorded as a measurement). @internal */
+  artifact?: string;
+}
 
 export type GenerationHandle = TaskHandle<GenerationResult>;
 
@@ -111,9 +119,10 @@ export class RuntimeClient {
   /**
    * Decides whether a model runs with streamed experts, and with how much memory for them (set by the page: the
    * person's choice, recommend/memory-evidence.ts); unset, models load whole.
+   * @internal
    */
   streamingPlanner: ((modelId: string) => { cacheBytes: number } | null) | null = null;
-  /** The pipeline options of the last successful load (RuntimeClient.load's `options.options`). */
+  /** The pipeline options of the last successful load (RuntimeClient.load's `pipelineOptions`). */
   private loadedOptions: PipelineOptions = {};
   /** Stops a background download (see background-download.ts) when the load is cancelled. */
   private backgroundAbort: AbortController | null = null;
@@ -246,9 +255,10 @@ export class RuntimeClient {
     return Math.max(WATCHDOG_MS, (bytes / 1e9) * 100_000);
   }
 
-  /** Steps that killed the page last time (each reported once per visit until dismissed). */
+  /** Steps that killed the page last time (each reported once per visit until dismissed). @internal */
   getCrashes = (): readonly Breadcrumb[] => this.crashes;
 
+  /** @internal */
   dismissCrashes(): void {
     this.crashes = [];
     for (const l of this.listeners) l();
@@ -278,7 +288,7 @@ export class RuntimeClient {
    * Adds models to the catalogues after start-up (each `{ task, spec }`, checked as RuntimeOptions.models). Prefer
    * RuntimeOptions.models: files of a model registered only after the store started may have been deleted as unused.
    */
-  registerModels(models: readonly unknown[]): void {
+  registerModels(models: readonly ModelRegistration[]): void {
     const checked: ModelRegistration[] = validateModels(models);
     addRegistrations(checked);
     const ids = new Set(checked.map((m) => m.spec.id));
@@ -292,14 +302,14 @@ export class RuntimeClient {
   }
 
   /**
-   * `options.artifact` (development builds only) forces a particular build, for
-   * comparing and testing; such loads and their replies aren't recorded as
-   * measurements.
+   * Downloads (or reads from this device), verifies and starts a model. `pipelineOptions` reach the model's
+   * pipeline: for image models, LoRA adapters and the accelerator (ImageLoadOptions). Loading the model that's
+   * already loaded with the same options resolves at once.
    */
-  load(modelId: string, options: { artifact?: string; options?: PipelineOptions } = {}): Promise<LoadResult> {
+  load(modelId: string, options: LoadOptions = {}): Promise<LoadResult> {
     const loaded = this.status.load;
     const streamExperts = this.streamingPlanner?.(modelId) ?? undefined;
-    const pipelineOptions = options.options ?? {};
+    const pipelineOptions = options.pipelineOptions ?? {};
     const alreadyLoaded =
       this.status.state === 'ready' &&
       loaded?.modelId === modelId &&
@@ -309,7 +319,7 @@ export class RuntimeClient {
     if (this.status.needsRestart || (this.ranModel && !alreadyLoaded && this.idle())) this.restart();
     this.requestPersistence();
     const attempt = () =>
-      this.request<'load'>({ kind: 'load', modelId, artifact: options.artifact, streamExperts, ...(options.options && { options: options.options }) });
+      this.request<'load'>({ kind: 'load', modelId, artifact: options.artifact, streamExperts, ...(options.pipelineOptions && { options: options.pipelineOptions }) });
     this.leftDuringLoad = typeof document !== 'undefined' && document.visibilityState === 'hidden' ? modelId : null;
     const run = async () => {
       if (!options.artifact && !alreadyLoaded) await this.downloadAheadInBackground(modelId);
@@ -362,13 +372,13 @@ export class RuntimeClient {
     return promise;
   }
 
-  /** Called after every finished load or reply. */
+  /** Called after every finished load or reply. @internal */
   onMeasurement(listener: (m: Measurement) => void): () => void {
     this.measurementListeners.add(listener);
     return () => this.measurementListeners.delete(listener);
   }
 
-  /** Runs the quick GPU test in the worker. */
+  /** Runs the quick GPU test in the worker. @internal */
   runDeviceTest(onProgress?: (step: DeviceTestStep, sofar: DeviceTestSoFar) => void): Promise<DeviceTestResult> {
     return this.track('benchmark', undefined, this.request<'device-test'>({ kind: 'device-test' }, onProgress));
   }
@@ -377,6 +387,7 @@ export class RuntimeClient {
    * Holds more and more GPU memory until it runs out or `targetBytes` is held (see measureMemory). Each step is noted
    * before it's taken, so if the browser closes the page instead of failing the allocation (phones), the next visit
    * knows how far it got (see getCrashes).
+   * @internal
    */
   runMemoryCheck(targetBytes: number, onStep?: (heldBytes: number) => void): Promise<MemoryCheck> {
     const requestId = this.nextId;
@@ -394,7 +405,7 @@ export class RuntimeClient {
     return this.track('benchmark', undefined, done);
   }
 
-  /** Development: teacher-forced logits of the loaded model (see DebugScore). */
+  /** Development: teacher-forced logits of the loaded model (see DebugScore). @internal */
   debugScore(promptIds: number[], continuation: number[], ids: number[][]): Promise<DebugScore> {
     // The worker only answers this in development builds.
     if (!DEV) return Promise.reject(new Error('debugScore is only available in development'));
@@ -402,8 +413,8 @@ export class RuntimeClient {
   }
 
   /** Deletes a model's saved files from this device. */
-  deleteModel(modelId: string): Promise<null> {
-    return this.request<'delete-model'>({ kind: 'delete-model', modelId });
+  deleteModel(modelId: string): Promise<void> {
+    return this.request<'delete-model'>({ kind: 'delete-model', modelId }).then(() => undefined);
   }
 
   /**
@@ -497,7 +508,7 @@ export class RuntimeClient {
     return { result, cancel: () => this.post({ kind: 'cancel', targetRequestId: requestId }) };
   }
 
-  generate(request: GenerationRequest, onDelta: (text: string) => void): GenerationHandle {
+  generate(request: GenerationRequest, onDelta?: (text: string) => void): GenerationHandle {
     const loaded = this.status.load;
     const handle = this.run('chat.generate', request, onDelta);
     if (loaded && !loaded.engineOverride) {
@@ -520,10 +531,7 @@ export class RuntimeClient {
   }
 
   /** An image from the loaded image model; `onProgress` reports each step (with a preview on several-step runs). */
-  generateImage(
-    request: ImageGenerationRequest,
-    onProgress: (progress: ImageGenerationProgress) => void,
-  ): { result: Promise<ImageGenerationResult>; cancel: () => void } {
+  generateImage(request: ImageGenerationRequest, onProgress?: (progress: ImageGenerationProgress) => void): TaskHandle<ImageGenerationResult> {
     const modelId = this.status.modelId;
     const handle = this.run('image.generate', request, onProgress);
     if (modelId) {
@@ -539,10 +547,7 @@ export class RuntimeClient {
   }
 
   /** Speech from the loaded speech model; `onProgress` hands over the audio a chunk of text at a time. */
-  generateSpeech(
-    request: SpeechGenerationRequest,
-    onProgress: (progress: SpeechGenerationProgress) => void,
-  ): { result: Promise<SpeechGenerationResult>; cancel: () => void } {
+  generateSpeech(request: SpeechGenerationRequest, onProgress?: (progress: SpeechGenerationProgress) => void): TaskHandle<SpeechGenerationResult> {
     return this.run('speech.generate', request, onProgress);
   }
 
@@ -550,19 +555,19 @@ export class RuntimeClient {
    * Text from the loaded speech recognition model for 16 kHz mono audio (see asr/features.ts `resample`);
    * `onText` gets the text so far on long audio.
    */
-  transcribe(request: TranscriptionRequest, onText?: (text: string) => void): { result: Promise<TranscriptionResult>; cancel: () => void } {
+  transcribe(request: TranscriptionRequest, onText?: (text: string) => void): TaskHandle<TranscriptionResult> {
     return this.run('speech.transcribe', request, onText);
   }
 
-  /** Drops the cached state of the last reply, so the next request starts from scratch. */
+  /** Drops the cached state of the last reply, so the next request starts from scratch. @internal */
   forgetLastReply(): void {
     this.post({ kind: 'reset' });
   }
 
-  async unload(): Promise<null> {
+  /** Frees the loaded model's memory (its files stay saved). */
+  async unload(): Promise<void> {
     await this.request<'unload'>({ kind: 'unload' });
     if (this.ranModel && this.idle()) this.restart();
-    return null;
   }
 
   /** Nothing is loading, replying or testing (a restart would interrupt nothing). */
@@ -590,7 +595,7 @@ export class RuntimeClient {
     this.setStatus(IDLE);
   }
 
-  /** Development only: simulates a failure in the worker to exercise recovery. */
+  /** Development only: simulates a failure in the worker to exercise recovery. @internal */
   debugFault(fault: DebugFault): void {
     if (DEV) this.post({ kind: 'debug-fault', fault });
   }

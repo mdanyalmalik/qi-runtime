@@ -1,7 +1,7 @@
 // The smoke check's page (tools/smoke.mjs): the built runtime (./qi/index.js, no bundler) with the model to check
 // registered if it has a spec (./spec.json). tools/smoke.mjs calls these helpers through the DevTools protocol.
 
-import { RuntimeClient, decodeWav, toMono, resample, findAnyModel, defaultSettings, RuntimeError } from './qi/index.js';
+import { RuntimeClient, decodeWav, toMono, resample, findAnyModel, defaultImageSettings, RuntimeError } from './qi/index.js';
 
 const config = await (await fetch('./smoke-config.json')).json();
 const client = new RuntimeClient({ models: config.spec ? [config.spec] : [] });
@@ -36,7 +36,7 @@ async function requests(task, spec) {
         check: (r) => /paris/i.test(r.text) || `reply "${r.text}" doesn't say Paris`,
       };
     case 'image': {
-      const settings = { ...defaultSettings(spec), seed: 1 };
+      const settings = { ...defaultImageSettings(spec), seed: 1 };
       return {
         name: 'image.generate',
         short: { prompt: 'a red apple on a table', settings },

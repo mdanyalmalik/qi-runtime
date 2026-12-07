@@ -78,6 +78,7 @@ storage. Errors are `RuntimeError`s with a `code` (`'download-failed'`, `'out-of
 fresh worker.
 
 The built-in models are in `CHAT_MODELS`, `SPEECH_MODELS`, `ASR_MODELS` and `IMAGE_MODELS`; `findAnyModel(id)` finds one.
+Every task method returns `{ result, cancel }` (a `TaskHandle`) and takes an optional progress callback.
 
 ### Your own models
 
@@ -114,7 +115,7 @@ Load and request objects take `pipelineOptions`, passed untouched to the pipelin
 
 ```ts
 await client.load('flux2-klein-4b', {
-  options: {
+  pipelineOptions: {
     loras: [{ name: 'pixel-art', data: file, strength: 0.8 }], // .safetensors: PEFT/diffusers, kohya or ComfyUI layout
     accelerator: 'webnn-gpu', // 'auto' (default: WebGPU) | 'webgpu' | 'webnn-gpu' | 'webnn-npu'
   },

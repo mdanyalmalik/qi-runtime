@@ -3,7 +3,7 @@
 // with none, the quickest that runs at all; nothing before a benchmark. Pure: the caller supplies the measured speeds.
 
 import { imagePeakBytes, type Budget } from './budget';
-import { runsInApp, type ImageModelSpec } from '../catalogue/image-models';
+import { isRunnable, type ImageModelSpec } from '../catalogue/image-models';
 import type { DeviceTestResult } from '../device/device-test';
 import { imageQuality } from './quality';
 import { imageCorrection, imageSeconds, measuredImageSpeed, type ImageSpeed } from './image-speed';
@@ -15,7 +15,7 @@ export type ImageVerdict = 'good' | 'slow' | 'may-not-fit' | 'unsupported' | 'un
 
 /** `budget`: the device's memory limit (budget.ts), if the benchmark's memory check has run. */
 export function imageVerdict(model: ImageModelSpec, test: DeviceTestResult | null, seconds: number | undefined, budget?: Budget | null): ImageVerdict {
-  if (!runsInApp(model)) return 'preview';
+  if (!isRunnable(model)) return 'preview';
   // Nothing is judged before a benchmark.
   if (!test) return 'untested';
   if ((model.requiredGpuFeatures ?? []).some((f) => !test.features.includes(f))) return 'unsupported';
@@ -55,7 +55,7 @@ export function recommendedImage(
   if (!test) return null;
   const correction = imageCorrection(models, test, speeds);
   const judged = models
-    .filter(runsInApp)
+    .filter(isRunnable)
     .map((model) => {
       const time = imageSeconds(model, speeds(model.id), test, correction);
       return { model, time, verdict: imageVerdict(model, test, time?.seconds, budget) };

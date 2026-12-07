@@ -1,5 +1,7 @@
 // What an application can choose when it creates the runtime (new RuntimeClient(options) / getRuntimeClient(options)).
 
+import type { ModelRegistration } from '../catalogue/registry';
+
 /** Options of the runtime client; all are optional. */
 export interface RuntimeOptions {
   /**
@@ -7,7 +9,7 @@ export interface RuntimeOptions {
    * one throws a ModelSpecError naming the field). Register models here rather than later with registerModels:
    * the model store deletes files no known model uses when it starts (see removeUnlistedFiles).
    */
-  models?: readonly unknown[];
+  models?: readonly ModelRegistration[];
   /** IndexedDB database for the runtime's own records (default 'qi-runtime'). Application data never goes in its stores. */
   database?: string;
   /**
