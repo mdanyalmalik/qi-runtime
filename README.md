@@ -1,5 +1,8 @@
 # qi-runtime
 
+[![npm](https://img.shields.io/npm/v/qi-runtime)](https://www.npmjs.com/package/qi-runtime)
+[![licence](https://img.shields.io/badge/licence-PolyForm%20Noncommercial-blue)](LICENSE)
+
 Run language, image, speech and speech-recognition models in a web page or browser extension, on the GPU (WebGPU)
 or the CPU. qi-runtime downloads a model's files once, checks them, keeps them in the browser's storage, runs the
 model in a worker, and recovers when the GPU or the worker fails. It's the runtime behind
@@ -14,6 +17,8 @@ used about 30% fewer tokens on this version than on the one before it, even when
 detailed instructions ([below](#built-for-extension-measured)).
 
 ## Install
+
+qi-runtime is on npm as [`qi-runtime`](https://www.npmjs.com/package/qi-runtime):
 
 ```sh
 npm install qi-runtime
