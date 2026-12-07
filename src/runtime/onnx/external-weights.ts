@@ -2940,6 +2940,208 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
 }
 
 /** Which op writes each output of a (rewritten) model graph, and whether it has control flow. */
+/** A graph input or output: its element type (ONNX TensorProto.DataType) and dimensions (names for symbolic ones). */
+export interface GraphValue {
+  name: string;
+  type: number;
+  dims: (number | string)[];
+}
+
+/** The graph's inputs (initializers listed as inputs left out) and outputs, as ONNX Runtime reports them. */
+export function graphSignature(model: Uint8Array): { inputs: GraphValue[]; outputs: GraphValue[] } {
+  const reader = new BufferedReader(bytesSource(model as Uint8Array<ArrayBuffer>));
+  const inputs: GraphValue[] = [];
+  const outputs: GraphValue[] = [];
+  const inits = new Set<string>();
+  forEachField(reader, 0, model.byteLength, (field, wire, _s, graphStart, graphEnd) => {
+    if (field !== MODEL_GRAPH || wire !== WIRE_LENGTH) return;
+    forEachField(reader, graphStart, graphEnd, (f, w, _s2, p, e) => {
+      if (w !== WIRE_LENGTH) return;
+      if (f === GRAPH_INITIALIZER) inits.add(tensorName(reader, p, e));
+      if (f === GRAPH_INPUT) inputs.push({ name: valueInfoName(reader, p, e), ...valueInfoTensor(reader, p, e) });
+      if (f === GRAPH_OUTPUT) outputs.push({ name: valueInfoName(reader, p, e), ...valueInfoTensor(reader, p, e) });
+    });
+  });
+  return { inputs: inputs.filter((i) => !inits.has(i.name)), outputs };
+}
+
+/** A linear layer of a graph, as {@link addLowRankBranches} offers it to its planner. */
+export interface LinearNode {
+  name: string;
+  opType: 'MatMul' | 'MatMulNBits' | 'Gemm';
+  input: string;
+  output: string;
+  /** Element type of the layer's input (float16 or float32). */
+  float16: boolean;
+  /** Input and output widths (K, N), when the weight's shape says. */
+  k: number | null;
+  n: number | null;
+}
+
+/** y += (x · down) · up for one layer: down [K, rank], up [rank, N], as float32 (scale folded in). */
+export interface LowRankBranch {
+  node: string;
+  rank: number;
+  down: Float32Array;
+  up: Float32Array;
+}
+
+/**
+ * Adds a low-rank branch beside linear layers (LoRA): each chosen layer's output y becomes y + (x · down) · up, as two
+ * MatMuls and an Add in the layer's own float type, the small matrices inlined. The planner sees every MatMul,
+ * MatMulNBits and Gemm with a constant weight and returns the branches; layers whose output is a graph output are
+ * not offered. Null if there are none.
+ */
+export function addLowRankBranches(model: Uint8Array, plan: (layers: LinearNode[]) => LowRankBranch[]): Uint8Array<ArrayBuffer> | null {
+  const reader = new BufferedReader(bytesSource(model as Uint8Array<ArrayBuffer>));
+  const out = new Writer();
+  let changed = false;
+  forEachField(reader, 0, model.byteLength, (field, wire, fieldStart, graphStart, graphEnd) => {
+    if (field !== MODEL_GRAPH || wire !== WIRE_LENGTH) {
+      out.bytes(reader.slice(fieldStart, graphEnd));
+      return;
+    }
+    const inits = new Map<string, { payloadStart: number; end: number }>();
+    const nodes: NodeInfo[] = [];
+    const graphOutputs = new Set<string>();
+    forEachField(reader, graphStart, graphEnd, (f, w, s2, p, e) => {
+      if (w !== WIRE_LENGTH) return;
+      if (f === GRAPH_INITIALIZER) inits.set(tensorName(reader, p, e), { payloadStart: p, end: e });
+      if (f === GRAPH_NODE) nodes.push(readNode(reader, s2, p, e));
+      if (f === GRAPH_OUTPUT) graphOutputs.add(valueInfoName(reader, p, e));
+    });
+    const dimsOf = (name: string): number[] => {
+      const at = inits.get(name);
+      const found: number[] = [];
+      if (!at) return found;
+      forEachField(reader, at.payloadStart, at.end, (f, w, _s, p, e) => {
+        if (f === TENSOR_DIMS && w === WIRE_VARINT) found.push(reader.varint(p)[0]);
+        else if (f === TENSOR_DIMS && w === WIRE_LENGTH)
+          for (let pos = p; pos < e; ) {
+            const [v, next] = reader.varint(pos);
+            found.push(v);
+            pos = next;
+          }
+      });
+      return found;
+    };
+    const typeOf = (name: string) => {
+      const at = inits.get(name);
+      return at ? tensorType(reader, at.payloadStart, at.end) : 0;
+    };
+    const layers = new Map<string, { node: NodeInfo; layer: LinearNode }>();
+    for (const node of nodes) {
+      if (!node.name || node.outputs.length !== 1 || graphOutputs.has(node.outputs[0]!) || layers.has(node.name)) continue;
+      const weight = node.inputs[1];
+      if (!weight || !inits.has(weight)) continue;
+      let k: number | null = null;
+      let n: number | null = null;
+      let float16: boolean;
+      if (node.opType === 'MatMulNBits') {
+        // K and N are attributes; the scales (input 2) carry the float type.
+        k = withAttribute(reader, node, 'K');
+        n = withAttribute(reader, node, 'N');
+        float16 = typeOf(node.inputs[2] ?? '') === TENSOR_TYPE_FLOAT16;
+      } else if (node.opType === 'MatMul' || node.opType === 'Gemm') {
+        const dims = dimsOf(weight);
+        if (dims.length !== 2) continue;
+        const transposed = node.opType === 'Gemm' && withAttribute(reader, node, 'transB') === 1;
+        [k, n] = transposed ? [dims[1]!, dims[0]!] : [dims[0]!, dims[1]!];
+        const type = typeOf(weight);
+        if (type !== TENSOR_TYPE_FLOAT16 && type !== TENSOR_TYPE_FLOAT) continue;
+        float16 = type === TENSOR_TYPE_FLOAT16;
+      } else continue;
+      layers.set(node.name, {
+        node,
+        layer: { name: node.name, opType: node.opType as LinearNode['opType'], input: node.inputs[0]!, output: node.outputs[0]!, float16, k, n },
+      });
+    }
+    const branches = plan([...layers.values()].map((l) => l.layer));
+    if (branches.length === 0) {
+      out.bytes(reader.slice(fieldStart, graphEnd));
+      return;
+    }
+    changed = true;
+    const byNode = new Map(branches.map((b) => [b.node, b]));
+    const graph = new Writer();
+    const extra = new Writer();
+    forEachField(reader, graphStart, graphEnd, (f, w, s2, p, e) => {
+      if (f === GRAPH_NODE && w === WIRE_LENGTH) {
+        const node = readNode(reader, s2, p, e);
+        const branch = node.name ? byNode.get(node.name) : undefined;
+        // Names needn't be unique: only the node the planner was shown.
+        if (!branch || layers.get(node.name)?.node.start !== s2) {
+          graph.bytes(reader.slice(s2, e));
+          return;
+        }
+        const { layer: info } = layers.get(node.name)!;
+        const prefix = `${node.name}/lora`;
+        const base = `${prefix}/base`;
+        graph.bytes(rebuiltNode(reader, node, { outputs: [base] }));
+        const down = `${prefix}/down`;
+        const up = `${prefix}/up`;
+        const k = branch.down.length / branch.rank;
+        const n = branch.up.length / branch.rank;
+        if (info.float16) {
+          extra.bytes(halfInitializer(down, [k, branch.rank], halves(branch.down)));
+          extra.bytes(halfInitializer(up, [branch.rank, n], halves(branch.up)));
+        } else {
+          extra.bytes(floatMatrixInitializer(down, [k, branch.rank], branch.down));
+          extra.bytes(floatMatrixInitializer(up, [branch.rank, n], branch.up));
+        }
+        // Right after the layer, so the graph stays in topological order.
+        graph.bytes(nodeField('MatMul', `${prefix}/MatMul_down`, [info.input, down], [`${prefix}/low`]));
+        graph.bytes(nodeField('MatMul', `${prefix}/MatMul_up`, [`${prefix}/low`, up], [`${prefix}/delta`]));
+        graph.bytes(nodeField('Add', `${prefix}/Add`, [base, `${prefix}/delta`], [info.output]));
+        return;
+      }
+      graph.bytes(reader.slice(s2, e));
+    });
+    graph.bytes(extra.finish());
+    out.tag(MODEL_GRAPH, WIRE_LENGTH);
+    out.lengthDelimited(graph.finish());
+  });
+  return changed ? out.finish() : null;
+}
+
+/** A node's INT attribute, or null. */
+function withAttribute(reader: BufferedReader, node: NodeInfo, name: string): number | null {
+  const payloadStart = reader.varint(reader.varint(node.start)[1])[1];
+  let found: number | null = null;
+  forEachField(reader, payloadStart, node.end, (f, w, _s, p, e) => {
+    if (f !== NODE_ATTRIBUTE || w !== WIRE_LENGTH || attributeName(reader, p, e) !== name) return;
+    forEachField(reader, p, e, (af, aw, _as, ap) => {
+      if (af === ATTRIBUTE_I && aw === WIRE_VARINT) found = reader.varint(ap)[0];
+    });
+  });
+  return found;
+}
+
+function halves(values: Float32Array): Uint16Array {
+  const bits = new Uint16Array(values.length);
+  for (let i = 0; i < values.length; i++) bits[i] = floatToHalf(values[i]!);
+  return bits;
+}
+
+/** A GraphProto.initializer field (tag included): a float32 tensor of these dimensions. */
+function floatMatrixInitializer(name: string, dims: number[], values: Float32Array): Uint8Array {
+  const tensor = new Writer();
+  for (const dim of dims) {
+    tensor.tag(TENSOR_DIMS, WIRE_VARINT);
+    tensor.varint(dim);
+  }
+  tensor.tag(TENSOR_DATA_TYPE, WIRE_VARINT);
+  tensor.varint(TENSOR_TYPE_FLOAT);
+  tensor.tag(TENSOR_NAME, WIRE_LENGTH);
+  tensor.lengthDelimited(utf8(name));
+  tensor.tag(TENSOR_RAW_DATA, WIRE_LENGTH);
+  tensor.lengthDelimited(new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
+  const field = new Writer();
+  field.tag(GRAPH_INITIALIZER, WIRE_LENGTH);
+  field.lengthDelimited(tensor.finish());
+  return field.finish();
+}
+
 export function graphStates(model: Uint8Array): GraphStates {
   const reader = new BufferedReader(bytesSource(model as Uint8Array<ArrayBuffer>));
   const writers = new Map<string, string>();

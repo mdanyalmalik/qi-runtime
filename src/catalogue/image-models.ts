@@ -69,6 +69,18 @@ const TAESDXL: ArtifactFile = {
   from: { repo: 'julienkay/taesdxl', revision: '4d9534fde1cf927367779db780b15aa108528d12', path: 'vae_decoder/model.onnx' },
 };
 
+/**
+ * FLUX.2 klein's VAE encoder, for editing (tools/export/export_flux2_vae_encoder.py; float32). Not uploaded yet: until
+ * it is, editing is in development builds only, served from the local model cache.
+ */
+const FLUX2_VAE_ENCODER: ArtifactFile = {
+  path: 'vae_encoder.onnx',
+  sizeBytes: 137826035,
+  sha256: 'f537625333f03f1032b9e9fdcecb4a679b3c75d08c02ffa358a252382eb30efc',
+  from: { repo: `${OWN_EXPORTS}/FLUX.2-klein-4B-ONNX-WebGPU`, revision: NOT_UPLOADED, path: 'vae_encoder.onnx' },
+};
+const FLUX2_EDITING = FLUX2_VAE_ENCODER.from!.revision !== NOT_UPLOADED || DEV;
+
 /** How a model makes images (src/runtime/image/image-engine.ts runs each kind). */
 export type ImagePipeline =
   | {
@@ -136,6 +148,8 @@ export type ImagePipeline =
       vaePre: ImageGraph;
       vaeAttention: ImageGraph;
       vaePost: ImageGraph[];
+      /** Images to edit or take from (references.ts): pixels → normalised latents [1, 128, h/16, w/16]. */
+      vaeEncoder?: ImageGraph;
     }
   | {
       /**
@@ -286,6 +300,13 @@ export interface ImageModelSpec {
   requiredGpuFeatures?: GPUFeatureName[];
   /** Only in development builds (licence not yet cleared for the public app). */
   devOnly?: boolean;
+  /**
+   * Takes LoRA adapters (src/runtime/image/lora.ts): its denoiser graph keeps the layers' module paths in node names
+   * (or is our FLUX.2 export, whose fused layers lora.ts knows).
+   */
+  lora?: boolean;
+  /** Takes images to edit or take from with the prompt (ImageGenerationRequest.images), up to `maxImages`. */
+  edit?: { maxImages: number };
 }
 
 /** Values of a model's inputs, by input id (seed included, -1 meaning a random seed each time). */
@@ -306,6 +327,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   // export_amused.py), float16 weights with float32 inputs and outputs.
   {
     id: 'sdxs-512-dreamshaper',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'SDXS DreamShaper',
     publisher: 'IDKiro',
     parameters: '440M',
@@ -369,6 +392,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'tiny-sd',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'Tiny SD',
     publisher: 'Segmind',
     parameters: '530M',
@@ -442,6 +467,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'bk-sdm-small-2m',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'BK-SDM Small',
     publisher: 'Nota AI',
     parameters: '690M',
@@ -518,6 +545,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'small-sd',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'Small SD',
     publisher: 'Segmind',
     parameters: '790M',
@@ -660,6 +689,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
 
   {
     id: 'sd-turbo',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'SD Turbo',
     publisher: 'Stability AI',
     parameters: '1B',
@@ -731,6 +762,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'lcm-dreamshaper-v7',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'LCM Dreamshaper v7',
     publisher: 'Tsinghua (LCM) · Lykon',
     parameters: '1B',
@@ -821,6 +854,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'dreamshaper-8-lcm',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'DreamShaper 8 LCM',
     publisher: 'Lykon',
     parameters: '1B',
@@ -894,6 +929,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'realistic-vision-6',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'Realistic Vision 6',
     publisher: 'SG161222',
     parameters: '1B',
@@ -973,6 +1010,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'sdxl-lightning',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'SDXL Lightning',
     publisher: 'ByteDance',
     parameters: '3.5B',
@@ -1151,6 +1190,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'sdxl-turbo',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'SDXL Turbo',
     publisher: 'Stability AI',
     parameters: '3.5B',
@@ -1220,6 +1261,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'realvisxl-5-lightning',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'RealVisXL 5 Lightning',
     publisher: 'SG161222',
     parameters: '3.5B',
@@ -1367,6 +1410,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'z-image-turbo',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'Z-Image Turbo',
     publisher: 'Alibaba (Tongyi)',
     parameters: '6B',
@@ -1822,6 +1867,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
   },
   {
     id: 'animagine-xl-3.1',
+    // LoRA adapters: the denoiser's node names keep its module paths (image/lora.ts).
+    lora: true,
     name: 'Animagine XL 3.1',
     publisher: 'Cagliostro Lab',
     parameters: '3.5B',
@@ -2476,6 +2523,7 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
           },
         },
       },
+      ...(FLUX2_EDITING && { vaeEncoder: { graph: FLUX2_VAE_ENCODER } }),
       vaePost: [
         {
           graph: {
@@ -2527,6 +2575,8 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
         },
       ],
     },
+    lora: true,
+    ...(FLUX2_EDITING && { edit: { maxImages: 4 } }),
     reference: { fixedMs: 12300, perStepMs: 6550, computeGflops: 809 },
     requiredGpuFeatures: ['shader-f16'],
     inputs: [

@@ -73,7 +73,9 @@ import {
   type GraphStates,
   type RewriteOptions,
   LOGIT_ROWS,
+  graphSignature,
 } from './external-weights';
+import { StaticShapeSession } from './static-session';
 import { draftSessionOptions, EagleDrafter } from './eagle-drafter';
 import { MtpDrafter } from './mtp-drafter';
 import { prefillChunkTokens } from './limits';
@@ -1656,35 +1658,66 @@ export async function createGraphSession(
     quantizeWeights?: 4 | 8;
     /** Compute a float16 graph in float32 (see external-weights.ts). */
     computeFloat32?: boolean;
+    /** Run on WebNN instead (webnn.ts): sessions are compiled for fixed sizes (static-session.ts). */
+    webnn?: { deviceType: 'gpu' | 'npu'; context: unknown };
+    /** A change to the graph before it loads (LoRA branches); null leaves it as it is. */
+    graphEdit?: (graph: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer> | null;
+    /** WebNN: how many sizes' sessions to keep (1 by default). */
+    keepSizes?: number;
   } = {},
 ): Promise<InferenceSession> {
-  const { matMulNBitsAccuracy, optimization = 'all', freeDimensions, quantizeWeights, computeFloat32 } = options;
+  const { matMulNBitsAccuracy, optimization = 'all', freeDimensions, quantizeWeights, computeFloat32, webnn, graphEdit } = options;
   const ort = await loadRuntime();
-  if (device) {
+  if (device && !webnn) {
     const adapter = await getGpuAdapter();
     if (adapter) ort.env.webgpu.adapter = adapter;
   }
-  const input = modelInput(graph, externalData, { externalizeOnly: true, matMulNBitsAccuracy, quantizeWeights, computeFloat32 });
-  try {
-    return await ort.InferenceSession.create(input.bytes, {
-      externalData: input.externalData,
-      ...(device &&
-        gpuOutputs.length > 0 && {
-          preferredOutputLocation: Object.fromEntries(gpuOutputs.map((name) => [name, 'gpu-buffer' as const])),
-        }),
-      // Buckets let a run reuse the buffers its earlier layers freed. "lazyRelease" (the chat models' mode) keeps
-      // every intermediate of a run alive until it ends: for an image decoder at 512², several GB more at peak
-      // (SD Turbo 9.7 → 5.2 GB, Z-Image 12.3 → 7.0 GB), at the cost of about 1–2 GB staying cached between runs.
-      executionProviders: device ? [{ name: 'webgpu', device, storageBufferCacheMode: 'bucket' }] : ['wasm'],
-      graphOptimizationLevel: optimization,
-      ...(freeDimensions && { freeDimensionOverrides: freeDimensions }),
-      // Development: ONNX Runtime's per-node log (set in the worker to find a failing kernel).
-      ...((globalThis as { __quickInfOrtVerbose?: boolean }).__quickInfOrtVerbose && { logSeverityLevel: 0, logVerbosityLevel: 4 }),
-      enableCpuMemArena: false,
-    });
-  } finally {
+  // WebNN graphs compute in float32: on the GPU, Core ML (macOS) accumulates a float16 graph in float16, which
+  // turns an SD UNet's output to noise; the session converts float16 inputs and outputs at the boundary.
+  const prepare = (upcast = computeFloat32 || !!webnn) => {
+    const input = modelInput(graph, externalData, { externalizeOnly: true, matMulNBitsAccuracy, quantizeWeights, computeFloat32: upcast });
+    const edited = graphEdit?.(input.bytes);
+    return edited ? { ...input, bytes: edited } : input;
+  };
+  const create = async (input: ReturnType<typeof prepare>, dims: Record<string, number> | undefined) => {
+    try {
+      return await ort.InferenceSession.create(input.bytes, {
+        externalData: input.externalData,
+        ...(device &&
+          !webnn &&
+          gpuOutputs.length > 0 && {
+            preferredOutputLocation: Object.fromEntries(gpuOutputs.map((name) => [name, 'gpu-buffer' as const])),
+          }),
+        // Buckets let a run reuse the buffers its earlier layers freed. "lazyRelease" (the chat models' mode) keeps
+        // every intermediate of a run alive until it ends: for an image decoder at 512², several GB more at peak
+        // (SD Turbo 9.7 → 5.2 GB, Z-Image 12.3 → 7.0 GB), at the cost of about 1–2 GB staying cached between runs.
+        executionProviders: webnn
+          ? [{ name: 'webnn', deviceType: webnn.deviceType, context: webnn.context } as InferenceSession.ExecutionProviderConfig]
+          : device
+            ? [{ name: 'webgpu', device, storageBufferCacheMode: 'bucket' }]
+            : ['wasm'],
+        graphOptimizationLevel: optimization,
+        ...((freeDimensions || dims) && { freeDimensionOverrides: { ...freeDimensions, ...dims } }),
+        // Development: ONNX Runtime's per-node log (set in the worker to find a failing kernel).
+        ...((globalThis as { __quickInfOrtVerbose?: boolean }).__quickInfOrtVerbose && { logSeverityLevel: 0, logVerbosityLevel: 4 }),
+        enableCpuMemArena: false,
+      });
+    } finally {
+      releaseReadBuffer();
+    }
+  };
+  if (webnn) {
+    // WebNN compiles for fixed sizes: a session per set of input sizes, made at the first run with them.
+    const signature = graphSignature(prepare().bytes);
+    const declared = computeFloat32 ? signature : graphSignature(prepare(false).bytes);
     releaseReadBuffer();
+    const make = (type: 'float16' | 'float32', data: Uint16Array | Float32Array, dims: readonly number[]) => new ort.Tensor(type, data, dims);
+    return new StaticShapeSession(signature, freeDimensions ?? {}, (dims) => create(prepare(), dims), options.keepSizes ?? 1, {
+      signature: declared,
+      make,
+    }) as unknown as InferenceSession;
   }
+  return create(prepare(), undefined);
 }
 
 type KvCache = Tensor[];
