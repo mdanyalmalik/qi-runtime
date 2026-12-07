@@ -57,10 +57,13 @@ let reply = null;
 $('ask').onclick = async () => {
   await client.load('smollm2-360m-instruct');
   $('reply').textContent = '';
-  reply = client.generate(
-    { turns: [{ role: 'user', content: $('prompt').value }], options: { maxNewTokens: 200, temperature: 0.7, topP: 0.9, repetitionPenalty: 1.1 } },
-    (text) => ($('reply').textContent += text),
-  );
-  await reply.result.catch(() => {});
+  // options override the model's defaults (findModel(id).generation); leave them out to use those.
+  reply = client.generate({ turns: [{ role: 'user', content: $('prompt').value }], options: { maxNewTokens: 200 } }, (text) => ($('reply').textContent += text));
+  try {
+    const { finishReason } = await reply.result; // 'stop', 'length', or 'cancelled' after Stop (the text so far stays)
+    console.log('reply finished:', finishReason);
+  } catch (err) {
+    $('reply').textContent += `\n[${err.code}] ${err.message}`;
+  }
 };
 $('stop').onclick = () => reply?.cancel();

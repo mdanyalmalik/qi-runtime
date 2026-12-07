@@ -5,7 +5,6 @@ import type { ModelRegistration } from '../../catalogue/registry';
 
 import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep, MemoryCheck } from '../../device/device-test';
 import type { DeviceReport } from '../../device/probe';
-import type { AdapterFault } from '../onnx/onnx-adapter';
 import type {
   CompatibilityReport,
   LifecycleState,
@@ -110,7 +109,7 @@ export type WorkerRequest =
   | { kind: 'debug-fault'; fault: DebugFault };
 
 /** Simulated failures for testing recovery (see OnnxWebGpuAdapter.simulateFault). */
-export type DebugFault = AdapterFault | 'worker-crash';
+export type DebugFault = 'device-lost' | 'wasm-crash' | 'hang' | 'worker-crash';
 
 export interface WorkerResults {
   check: CheckResult;

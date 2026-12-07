@@ -4,7 +4,7 @@
 
 import { currentBudget, memoryEvidence } from './memory-evidence';
 import { artifactFingerprint, catalogue } from '../catalogue/models';
-import { IMAGE_MODELS, runsInApp } from '../catalogue/image-models';
+import { IMAGE_MODELS, isRunnable } from '../catalogue/image-models';
 import { smallestImagePeakBytes } from './image-recommend';
 import type { DeviceTestResult, DeviceTestSoFar, DeviceTestStep } from '../device/device-test';
 import { getRuntimeClient, type Measurement } from '../runtime/client';
@@ -195,7 +195,7 @@ class RecommendationStore {
       const artifact = pickArtifact(model, this.features);
       if (artifact) most = Math.max(most, memoryNeeded(model, artifact));
     }
-    for (const model of IMAGE_MODELS) if (runsInApp(model) && model.pipeline) most = Math.max(most, smallestImagePeakBytes(model));
+    for (const model of IMAGE_MODELS) if (isRunnable(model) && model.pipeline) most = Math.max(most, smallestImagePeakBytes(model));
     return most;
   }
 

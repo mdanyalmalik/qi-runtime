@@ -15,15 +15,16 @@ detailed instructions ([below](#built-for-extension-measured)).
 
 ## Install
 
-The package isn't on the npm registry yet. Build a tarball from this repository and install it:
-
 ```sh
-npm install && npm run pack:tarball        # writes qi-runtime-<version>.tgz
-cd ../your-app && npm install ../qi-runtime/qi-runtime-0.0.0.tgz
+npm install qi-runtime
 ```
 
-Or depend on the repository (`"qi-runtime": "github:mdanyalmalik/qi-runtime#<commit>"`) and import its TypeScript
-source through Vite, as the Quick Inference website does (see [Using the source](#using-the-source)).
+That's all: the package carries its worker and ONNX Runtime's files, and needs no `onnxruntime-web`, no setup step
+and no install scripts. Pages must be served over http(s) (not opened as `file://`), and run models on WebGPU
+(Chrome, Edge and other Chromium browsers, Safari 26+) or, more slowly, the CPU (WebAssembly).
+
+To work on the runtime itself, or to use its TypeScript source as the Quick Inference website does, see
+[Using the source](#using-the-source).
 
 ## Quick start
 
@@ -66,18 +67,74 @@ Every model kind has a method on the client, and all of them are one call undern
 
 | Model | Load | Request |
 |---|---|---|
-| chat | `client.load('qwen3-0.6b')` | `client.generate({ turns, options }, onText)` = `run('chat.generate', …)` |
+| chat | `client.load('qwen3-0.6b')` | `client.generate({ turns, options? }, onText)` = `run('chat.generate', …)` |
 | text to speech | `client.load('kokoro-82m')` | `client.generateSpeech({ text, settings }, onAudio)` = `run('speech.generate', …)` |
 | speech to text | `client.load('whisper-tiny')` | `client.transcribe({ audio, language }, onText)` = `run('speech.transcribe', …)` |
 | image | `client.load('sdxs-512-dreamshaper')` | `client.generateImage({ prompt, settings }, onStep)` = `run('image.generate', …)` |
 
-Each returns `{ result, cancel }`. `client.getStatus()` and `client.subscribe(listener)` follow loads (downloading,
-verifying, loading…), `client.getStorage()` what's saved, `client.unload()` frees the GPU, `client.deleteModel(id)` the
-storage. Errors are `RuntimeError`s with a `code` (`'download-failed'`, `'out-of-memory'`, `'cancelled'`…) and
-`retryable`. If the worker crashes or the GPU is lost, the status says `needsRestart` and the next `load` starts a
-fresh worker.
+Each returns `{ result, cancel }` (a `TaskHandle`) and takes an optional progress callback.
 
-The built-in models are in `CHAT_MODELS`, `SPEECH_MODELS`, `ASR_MODELS` and `IMAGE_MODELS`; `findAnyModel(id)` finds one.
+### A chat reply
+
+```js
+const client = new RuntimeClient();
+await client.load('smollm2-360m-instruct');
+const reply = client.generate(
+  { turns: [{ role: 'user', content: 'Name three colours.' }], options: { maxNewTokens: 200 } },
+  (text) => output.append(text), // the reply, a piece at a time
+);
+stopButton.onclick = () => reply.cancel();
+const { text, finishReason } = await reply.result; // 'stop', 'length', or 'cancelled' (the text so far)
+```
+
+`options` override the model's defaults, `findModel(id).generation` (`maxNewTokens`, `temperature`, `topP`,
+`repetitionPenalty`, `repetitionWindow`, `contextTokens`, plus `seed` and `thinking`); leave it out to use them.
+`turns` are `{ role: 'system' | 'user' | 'assistant', content }`.
+
+### Progress, cancel and errors
+
+```js
+client.subscribe(() => {
+  const { state, modelId, progress, error } = client.getStatus();
+  // state: 'idle', then while loading 'checking' | 'waiting' | 'downloading' | 'reading' | 'verifying' | 'loading' |
+  // 'validating' (progress says more), then 'ready' | 'generating' | 'stopping', or 'failed' (error says why)
+  if (progress?.phase === 'downloading') bar.value = progress.loadedBytes / progress.totalBytes;
+  label.textContent = state;
+});
+```
+
+- **Cancel.** `cancel()` on a chat reply resolves its `result` with `finishReason: 'cancelled'` and the text so far.
+  On the other tasks (images, speech, transcription) it rejects `result` with a `RuntimeError` whose code is
+  `'cancelled'`. `client.cancelLoad()` stops a load.
+- **Errors.** Failures are `RuntimeError`s with a `code` and `retryable`: `'download-failed'`, `'out-of-memory'`,
+  `'incompatible-device'`, `'invalid-request'` (a malformed request, the field named), `'cancelled'` and others
+  (`RuntimeErrorCode`). An unknown model id fails the load with the closest ids in the message.
+- **Recovery.** If the worker crashes or the GPU is lost, the status says `needsRestart` and the next `load` starts a
+  fresh worker.
+- `client.getStorage()` reports what's saved, `client.unload()` frees the GPU, `client.deleteModel(id)` the storage.
+
+### Models
+
+The built-in models are in `CHAT_MODELS`, `SPEECH_MODELS`, `ASR_MODELS` and `IMAGE_MODELS` (each spec has `id`,
+`name` and its settings), `modelIds()` lists every id and `findAnyModel(id)` finds one. Small ones to start with:
+
+| Task | Id | Download |
+|---|---|---|
+| speech to text | `whisper-tiny` | 60 MB |
+| chat | `smollm2-360m-instruct` | 390 MB |
+| chat | `qwen3-0.6b` | 920 MB |
+| text to speech | `kokoro-82m` | 320 MB |
+| image | `sdxs-512-dreamshaper` | 890 MB |
+| image (editing, LoRA) | `flux2-klein-4b` | 5 GB |
+
+`client.check(id)` says whether a model fits this device before anything is downloaded.
+
+### Notes
+
+- Vite's production build prints ``new URL("ort.webgpu.min.mjs", import.meta.url) doesn't exist at build time``:
+  expected. ONNX Runtime resolves that file at run time from the files copied beside the worker.
+- ONNX Runtime logs warnings such as `VerifyEachNodeIsAssignedToAnEp` to the console when a model loads; they're
+  informational.
 
 ### Your own models
 
@@ -114,7 +171,7 @@ Load and request objects take `pipelineOptions`, passed untouched to the pipelin
 
 ```ts
 await client.load('flux2-klein-4b', {
-  options: {
+  pipelineOptions: {
     loras: [{ name: 'pixel-art', data: file, strength: 0.8 }], // .safetensors: PEFT/diffusers, kohya or ComfyUI layout
     accelerator: 'webnn-gpu', // 'auto' (default: WebGPU) | 'webgpu' | 'webnn-gpu' | 'webnn-npu'
   },

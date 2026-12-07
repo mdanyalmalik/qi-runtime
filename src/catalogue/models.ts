@@ -34,7 +34,7 @@ interface ArtifactBase {
   id: string;
   precision: Precision;
   /** WebGPU features the artifact needs (e.g. fp16 shaders). */
-  requiredGpuFeatures: GPUFeatureName[];
+  requiredGpuFeatures: string[];
 }
 
 export interface OnnxArtifact extends ArtifactBase {

@@ -19,7 +19,7 @@ so a new one never touches the client, the protocol or the worker's dispatcher.
    `src/index.ts` if a request or result type is new and public.
 
 A request is copied to the worker whole (structured clone), so an option is just a field. Options that only one
-pipeline understands go in `pipelineOptions` (requests) or `client.load(id, { options })` (loads) and need no type
+pipeline understands go in `pipelineOptions` (requests) or `client.load(id, { pipelineOptions })` (loads) and need no type
 change at all: the engine reads them (`engine.loadOptions` for loads).
 
 ## Worked example: `chat.count-tokens`

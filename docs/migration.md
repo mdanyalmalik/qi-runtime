@@ -50,7 +50,7 @@ The per-kind messages are replaced by one: `{ kind: 'run', task, request }`, wit
 `{ kind: 'configure', config }`. Only forks that added messages are affected; a new request is now a task
 (docs/recipes/add-a-task.md). For example, the fork's batched speech generation (`generateSpeechBatch`, a
 `generate-speech-batch` message, its progress event and a dispatcher case) becomes one entry in `tasks.ts`, one
-handler and the engine method; `load(id, { batch: true })` becomes `load(id, { options: { batch: true } })`, read by
+handler and the engine method; `load(id, { batch: true })` becomes `load(id, { pipelineOptions: { batch: true } })`, read by
 the engine from `loadOptions`.
 
 ## 5. Smaller changes
@@ -86,3 +86,17 @@ Runtime's files. Source imports by path keep working for applications developed 
   (`runtime-crashed`), not 300 s; a `load()` caught by that is retried once in a fresh worker.
 - Speech recognition of audio longer than 30 s cuts it in pauses rather than every 30 s exactly, so transcripts of
   long audio can differ slightly from before (usually fewer split words).
+
+## 8. Before the first npm release (0.1.0)
+
+- `load(id, { options })` is `load(id, { pipelineOptions })` (type `LoadOptions`; image models take
+  `ImageLoadOptions`: `loras`, `accelerator`). `LORA_OPTION` and `ACCELERATOR_OPTION` are no longer exported.
+- `generateImage`, `generateSpeech` and `transcribe` return a `TaskHandle` like `generate` and `run`, and their
+  progress callbacks are optional (so is `generate`'s `onDelta`).
+- `unload()` and `deleteModel()` resolve to `undefined` (they resolved to `null`).
+- `RuntimeOptions.models` and `registerModels` take `ModelRegistration[]` (still validated at run time).
+- `runsInApp` is `isRunnable`, `defaultSettings` is `defaultImageSettings`. The package's `IMAGE_MODELS` lists only
+  models that run (the source's catalogue still includes previews; `RUNNABLE_IMAGE_MODELS` there).
+- Not in the published types any more (the website's own tools, still in the source): `streamingPlanner`,
+  `getCrashes`, `dismissCrashes`, `onMeasurement` and `Measurement`, `runDeviceTest`, `runMemoryCheck`,
+  `debugScore`, `debugFault`, `forgetLastReply`, and `load`'s `artifact`.

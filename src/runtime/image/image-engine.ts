@@ -69,6 +69,14 @@ export interface ImageGenerationRequest {
   pipelineOptions?: PipelineOptions;
 }
 
+/** Load options for image models (RuntimeClient.load's `pipelineOptions`). */
+export interface ImageLoadOptions extends PipelineOptions {
+  /** LoRA adapters, for models with `lora: true` (see lora.ts). */
+  loras?: LoraInput[];
+  /** What runs the graphs: 'auto' (WebGPU, the default), or WebNN on a GPU or NPU (see onnx/webnn.ts). */
+  accelerator?: Accelerator;
+}
+
 export interface ImageGenerationProgress {
   phase: 'prompt' | 'denoising' | 'decoding';
   /** Denoising steps done, of `steps`. */

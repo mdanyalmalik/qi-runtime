@@ -40,7 +40,7 @@ export const TASK_STEPS: Partial<Record<TaskName, RiskyStep>> = {
   'speech.transcribe': 'transcribe',
 };
 
-/** A running task: its result, and a way to stop it (the result then rejects with 'cancelled' or ends early). */
+/** A running task: its result, and a way to stop it (the result then rejects with 'cancelled' (images, speech, transcription) or ends early (a chat reply: finishReason 'cancelled', the text so far)). */
 export interface TaskHandle<R> {
   result: Promise<R>;
   cancel(): void;

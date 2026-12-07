@@ -20,10 +20,11 @@ import {
   type ModelSpec,
   type OnnxArtifact,
 } from '../../catalogue/models';
-import { findImageModel, IMAGE_MODELS, imageModelFiles, runsInApp, type ImageModelSpec } from '../../catalogue/image-models';
+import { findImageModel, IMAGE_MODELS, imageModelFiles, isRunnable, type ImageModelSpec } from '../../catalogue/image-models';
 import { findSpeechModel, SPEECH_MODELS, speechModelFiles, type SpeechModelSpec } from '../../catalogue/speech-models';
 import { ASR_MODELS, asrModelFiles, findAsrModel, type AsrModelSpec } from '../../catalogue/asr-models';
 import { addRegistrations, clearRegistrations, registeredModels, type ModelRegistration } from '../../catalogue/registry';
+import { unknownModelText } from '../../catalogue/index';
 import { configureDatabase } from '../../store/db';
 import { TASK_HANDLERS, type Engines, type EngineName } from './task-handlers';
 import type { TaskName } from '../tasks';
@@ -84,7 +85,7 @@ function storedRegistration(m: ModelRegistration): StoredModel[] {
     case 'chat':
       return [chatStored(m.spec)];
     case 'image':
-      return runsInApp(m.spec) ? [{ id: m.spec.id, source: m.spec.source!, files: imageModelFiles(m.spec), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m.spec) }] }] : [];
+      return isRunnable(m.spec) ? [{ id: m.spec.id, source: m.spec.source!, files: imageModelFiles(m.spec), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m.spec) }] }] : [];
     case 'speech':
       return [{ id: m.spec.id, source: m.spec.source, files: speechModelFiles(m.spec), artifacts: [{ id: IMAGE_ARTIFACT, files: speechModelFiles(m.spec) }] }];
     case 'transcribe':
@@ -108,7 +109,7 @@ function storedModels(): StoredModel[] {
   storedCache ??= [
     ...catalogue.map(chatStored),
     ...IMAGE_MODELS.flatMap((m) =>
-      runsInApp(m) ? [{ id: m.id, source: m.source!, files: imageModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m) }] }] : [],
+      isRunnable(m) ? [{ id: m.id, source: m.source!, files: imageModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: imageModelFiles(m) }] }] : [],
     ),
     ...SPEECH_MODELS.map((m) => ({ id: m.id, source: m.source, files: speechModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: speechModelFiles(m) }] })),
     ...ASR_MODELS.map((m) => ({ id: m.id, source: m.source, files: asrModelFiles(m), artifacts: [{ id: IMAGE_ARTIFACT, files: asrModelFiles(m) }] })),
@@ -149,7 +150,7 @@ const engines: Engines = { chat: adapter, image: imageEngine, speech: speechEngi
 /** An image model that runs in the app (has files), or undefined. */
 function runnableImageModel(modelId: string): ImageModelSpec | undefined {
   const model = findImageModel(modelId);
-  return model && runsInApp(model) ? model : undefined;
+  return model && isRunnable(model) ? model : undefined;
 }
 
 /** Unloads whatever model is loaded, of any kind. */
@@ -253,7 +254,7 @@ function throwIfCancelled(signal: AbortSignal): void {
 
 function requireModel(modelId: string): ModelSpec {
   const model = findModel(modelId);
-  if (!model) throw new RuntimeError('load-failed', `Unknown model ${modelId}`);
+  if (!model) throw new RuntimeError('load-failed', unknownModelText(modelId), false);
   return model;
 }
 
@@ -267,7 +268,7 @@ function cpuOnly(): boolean {
  * a usable GPU, small models run on the CPU.
  */
 function filesCompatibility(
-  model: { name: string; requiredGpuFeatures?: GPUFeatureName[] },
+  model: { name: string; requiredGpuFeatures?: readonly string[] },
   files: ArtifactFile[],
   device: Awaited<ReturnType<typeof probeDevice>>,
 ): CheckResult['compatibility'] {
@@ -861,7 +862,7 @@ async function memoryCheck(requestId: number, targetBytes: number): Promise<Memo
 
 async function deleteModel(modelId: string): Promise<null> {
   const model = storedModels().find((m) => m.id === modelId);
-  if (!model) throw new RuntimeError('load-failed', `Unknown model ${modelId}`);
+  if (!model) throw new RuntimeError('load-failed', unknownModelText(modelId), false);
   if (loading?.modelId === modelId) throw new RuntimeError('busy', 'Cancel the load before deleting the model.');
   if (!(await store.init())) return null;
   try {

@@ -3,7 +3,7 @@
 // Kept in localStorage (a convenience: losing it only means no limit until the next benchmark), updated from the
 // benchmark, the runtime's outcomes and leftover breadcrumbs.
 
-import { defaultSettings, findImageModel, outputSize, type ImageModelSpec, type ImageSettings } from '../catalogue/image-models';
+import { defaultImageSettings, findImageModel, outputSize, type ImageModelSpec, type ImageSettings } from '../catalogue/image-models';
 import { catalogue, findModel } from '../catalogue/models';
 import type { DeviceReport } from '../device/probe';
 import type { Breadcrumb } from '../runtime/breadcrumbs';
@@ -239,14 +239,14 @@ export function imageFit(spec: ImageModelSpec): Fit<{ width: number; height: num
   const budget = currentBudget();
   if (!budget || !spec.pipeline) return null;
   const size = spec.inputs.find((i) => i.kind === 'select' && i.id === 'size');
-  const wanted = outputSize(spec, defaultSettings(spec));
+  const wanted = outputSize(spec, defaultImageSettings(spec));
   const sizes = size?.kind === 'select' ? size.options.map((o) => sizeOf(o.value)) : [];
   return fitImage(spec, budget.bytes, wanted, sizes);
 }
 
 /** The model's default settings, with the image size reduced to what fits this device (see fitImage). */
 export function fittedImageSettings(spec: ImageModelSpec): ImageSettings {
-  const settings = defaultSettings(spec);
+  const settings = defaultImageSettings(spec);
   const fit = imageFit(spec);
   if (fit?.status === 'reduced') settings.size = `${fit.value.width}x${fit.value.height}`;
   return settings;

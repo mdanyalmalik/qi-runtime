@@ -16,7 +16,7 @@
 //   node tools/build.mjs
 
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -107,5 +107,30 @@ await build({
 // Declarations, for TypeScript users (the source's own compiler settings, emitting only .d.ts).
 execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', join(root, 'tsconfig.build.json')], { stdio: 'inherit' });
 if (!existsSync(join(dist, 'types/index.d.ts'))) throw new Error('declarations were not written');
+addDeclarationExtensions(join(dist, 'types'));
+
+/**
+ * The source imports relative modules without extensions (bundler style); declarations read under Node's ESM
+ * resolution (moduleResolution node16/nodenext) need them: './x' becomes './x.js', or './x/index.js' for a folder.
+ */
+function addDeclarationExtensions(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      addDeclarationExtensions(path);
+      continue;
+    }
+    if (!entry.name.endsWith('.d.ts')) continue;
+    const text = readFileSync(path, 'utf8');
+    const fixed = text.replace(/(from\s+|import\()(['"])(\.{1,2}\/[^'"]*?)\2/g, (match, lead, quote, spec) => {
+      if (/\.(js|mjs|json)$/.test(spec)) return match;
+      const target = join(dirname(path), spec);
+      if (existsSync(`${target}.d.ts`)) return `${lead}${quote}${spec}.js${quote}`;
+      if (existsSync(join(target, 'index.d.ts'))) return `${lead}${quote}${spec}/index.js${quote}`;
+      return match;
+    });
+    if (fixed !== text) writeFileSync(path, fixed);
+  }
+}
 cpSync(join(root, 'LICENSE'), join(dist, 'LICENSE'));
 console.log('built', dist);
