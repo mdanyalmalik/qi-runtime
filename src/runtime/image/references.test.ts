@@ -46,7 +46,7 @@ function npy(path: URL): Float32Array {
 }
 
 const ENCODER = new URL(
-  '../../../tools/reference/.cache/danyalmalik__FLUX.2-klein-4B-ONNX-WebGPU/0000000000000000000000000000000000000000/vae_encoder.onnx',
+  '../../../tools/reference/.cache/danyalmalik__FLUX.2-klein-4B-ONNX-WebGPU/f509ac79413c2d0a36dfb82fb5d031b57a0577c2/vae_encoder.onnx',
   import.meta.url,
 );
 

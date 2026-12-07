@@ -69,17 +69,13 @@ const TAESDXL: ArtifactFile = {
   from: { repo: 'julienkay/taesdxl', revision: '4d9534fde1cf927367779db780b15aa108528d12', path: 'vae_decoder/model.onnx' },
 };
 
-/**
- * FLUX.2 klein's VAE encoder, for editing (tools/export/export_flux2_vae_encoder.py; float32). Not uploaded yet: until
- * it is, editing is in development builds only, served from the local model cache.
- */
+/** FLUX.2 klein's VAE encoder, for editing (tools/export/export_flux2_vae_encoder.py; float32). */
 const FLUX2_VAE_ENCODER: ArtifactFile = {
   path: 'vae_encoder.onnx',
   sizeBytes: 137826035,
   sha256: 'f537625333f03f1032b9e9fdcecb4a679b3c75d08c02ffa358a252382eb30efc',
-  from: { repo: `${OWN_EXPORTS}/FLUX.2-klein-4B-ONNX-WebGPU`, revision: NOT_UPLOADED, path: 'vae_encoder.onnx' },
+  from: { repo: `${OWN_EXPORTS}/FLUX.2-klein-4B-ONNX-WebGPU`, revision: 'f509ac79413c2d0a36dfb82fb5d031b57a0577c2', path: 'vae_encoder.onnx' },
 };
-const FLUX2_EDITING = FLUX2_VAE_ENCODER.from!.revision !== NOT_UPLOADED || DEV;
 
 /** How a model makes images (src/runtime/image/image-engine.ts runs each kind). */
 export type ImagePipeline =
@@ -2523,7 +2519,7 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
           },
         },
       },
-      ...(FLUX2_EDITING && { vaeEncoder: { graph: FLUX2_VAE_ENCODER } }),
+      vaeEncoder: { graph: FLUX2_VAE_ENCODER },
       vaePost: [
         {
           graph: {
@@ -2576,7 +2572,7 @@ export const ALL_IMAGE_MODELS: readonly ImageModelSpec[] = [
       ],
     },
     lora: true,
-    ...(FLUX2_EDITING && { edit: { maxImages: 4 } }),
+    edit: { maxImages: 4 },
     reference: { fixedMs: 12300, perStepMs: 6550, computeGflops: 809 },
     requiredGpuFeatures: ['shader-f16'],
     inputs: [
