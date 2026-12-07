@@ -64,7 +64,26 @@ export type AsrPipeline =
     }
   | {
       /**
-       * Qwen3-ASR (Qwen): Whisper's 128-band log-mel → the audio encoder (1 s chunks, 13 positions each) and projector →
+       * Cohere Transcribe 2 (Cohere): NeMo log-mel features (as Parakeet's) of up to 35 s → the FastConformer encoder,
+       * which also gives each decoder layer's cross-attention keys and values → the decoder (grouped-query attention,
+       * its cache `kvHeads` wide) writes text tokens greedily after ▁<|startofcontext|><|startoftranscript|><|pnc|>
+       * <|verbatim or clean|><|language or unklang|>. It doesn't write the language it detects. Exported by
+       * tools/export/export_cohere_asr.py.
+       */
+      kind: 'cohere-asr';
+      layers: number;
+      /** The decoder's key and value heads (its cache's width). */
+      heads: number;
+      headDim: number;
+      tokenizer: ArtifactFile;
+      /** cohere.json: the prompt's token ids, the end token and the most tokens a window may have. */
+      config: ArtifactFile;
+      encoder: AsrGraph;
+      decoder: AsrGraph;
+    }
+  | {
+      /**
+       * Qwen3-ASR (Qwen):Whisper's 128-band log-mel → the audio encoder (1 s chunks, 13 positions each) and projector →
        * those positions in place of <|audio_pad|> in a chat prompt → the Qwen3 language model (ONNX Runtime GenAI's
        * graph, from embeddings; float16 cache on the GPU) writes "language <Name><asr_text>" and the text, or only the
        * text when the language is given. Exported by tools/export/export_qwen3_asr.py.
@@ -417,6 +436,99 @@ const PARAKEET_TDT_V3: AsrModelSpec = {
 };
 PARAKEET_TDT_V3.devOnly = PARAKEET_TDT_V3.source.revision === NOT_UPLOADED;
 
+/** Cohere Transcribe 2's languages (it detects which of them is spoken when none is given). */
+const COHERE_LANGUAGES = [
+  ['en', 'English'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['fr', 'French'], ['de', 'German'], ['el', 'Greek'],
+  ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['es', 'Spanish'], ['vi', 'Vietnamese'],
+] as const;
+
+/** A Cohere Transcribe 2 size. */
+function cohereTranscribe(spec: {
+  id: string;
+  name: string;
+  parameters: string;
+  parameterCount: number;
+  summary: string;
+  source: string;
+  repo: string;
+  revision: string;
+  precision: Precision;
+  layers: number;
+  heads: number;
+  config: ArtifactFile;
+  tokenizer: ArtifactFile;
+  encoder: ArtifactFile;
+  /** The encoder's weights, when they're over 2 GB as one graph would be. */
+  encoderData?: ArtifactFile;
+  decoder: ArtifactFile;
+}): AsrModelSpec {
+  return {
+    id: spec.id,
+    name: spec.name,
+    publisher: 'Cohere',
+    parameters: spec.parameters,
+    parameterCount: spec.parameterCount,
+    summary: spec.summary,
+    license: { name: 'Apache 2.0', url: `https://huggingface.co/${spec.source}` },
+    source: { host: 'huggingface', repo: `${OWN_EXPORTS}/${spec.repo}`, revision: spec.revision },
+    precision: spec.precision,
+    languages: COHERE_LANGUAGES,
+    detectsLanguage: true,
+    chooseLanguage: true,
+    pipeline: {
+      kind: 'cohere-asr',
+      layers: spec.layers,
+      heads: spec.heads,
+      headDim: 128,
+      tokenizer: spec.tokenizer,
+      config: spec.config,
+      encoder: spec.encoderData ? { graph: spec.encoder, data: [spec.encoderData] } : { graph: spec.encoder },
+      decoder: { graph: spec.decoder },
+    },
+    devOnly: spec.revision === NOT_UPLOADED,
+  };
+}
+
+const COHERE_CONFIG = file('cohere.json', 375, '8c036a059a855e98ed15d75e2cb831cc51dbbd6dc0b95531ffc52c7d70a25128');
+const COHERE_TOKENIZER = file('tokenizer.json', 1816684, 'e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5');
+
+const COHERE_TRANSCRIBE_2 = cohereTranscribe({
+  id: 'cohere-transcribe-2',
+  name: 'Cohere Transcribe 2',
+  parameters: '2B',
+  parameterCount: 2_000_000_000,
+  summary: 'Cohere’s most accurate speech recognition model, among the best open models: 14 languages, which it can detect itself, as spoken or cleaned up. A 1.47 GB download.',
+  source: 'CohereLabs/cohere-transcribe-2.0',
+  repo: 'Cohere-Transcribe-2-ONNX-WebGPU',
+  revision: '7a19d44abc48dff23bbb90e75f784c6ca5c517ab',
+  precision: 'q4',
+  layers: 8,
+  heads: 4,
+  config: COHERE_CONFIG,
+  tokenizer: COHERE_TOKENIZER,
+  encoder: file('encoder.onnx', 2834109, '0f8c51c233ac0b3f3c1e3e5aa896182a8311e36795387946108205241c6f559e'),
+  encoderData: file('encoder.onnx.data', 1367790848, 'ed972050cf6f39b894b78797d7bfdeb535412bbec22df2917da0440e67d034f2'),
+  decoder: file('decoder.onnx', 94760310, '56c6aa5fa894d631e2e55cf26ced6b38386fa6f00cacd54281635af4c5b7f0c5'),
+});
+
+const COHERE_TRANSCRIBE_2_NANO = cohereTranscribe({
+  id: 'cohere-transcribe-2-nano',
+  name: 'Cohere Transcribe 2 Nano',
+  parameters: '450M',
+  parameterCount: 450_000_000,
+  summary: 'Cohere’s small speech recognition model: very accurate in 14 languages, which it can detect itself, as spoken or cleaned up. A 473 MB download.',
+  source: 'CohereLabs/cohere-transcribe-2.0-nano',
+  repo: 'Cohere-Transcribe-2-Nano-ONNX-WebGPU',
+  revision: '42705b9fbaa9a4084e9117528d657d5626a42f3f',
+  precision: 'q8',
+  layers: 4,
+  heads: 4,
+  config: COHERE_CONFIG,
+  tokenizer: COHERE_TOKENIZER,
+  encoder: file('encoder.onnx', 415472211, 'b716a021a6bd9f644d007719ee63fced7e7a11519afbf8270dbd18537461a649'),
+  decoder: file('decoder.onnx', 57870697, '5591f17c33c741bec818754305bff8fe9d134f53fc1d6c8e54ab1a454ee34a94'),
+});
+
 const QWEN_TOKENIZER = file('tokenizer.json', 11429653, 'fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05');
 
 /** A Qwen3-ASR size. */
@@ -484,7 +596,7 @@ const QWEN3_ASR_17B = qwen3Asr({
   lmData: file('lm/model.onnx.data', 984809472, '4515bfb2e853b12dedfba4dc887f31111a791e656b272478397af0f531260288'),
 });
 
-export const ALL_ASR_MODELS: readonly AsrModelSpec[] = [QWEN3_ASR_06B, QWEN3_ASR_17B, PARAKEET_TDT_V3, MOONSHINE_TINY, MOONSHINE_SMALL, MOONSHINE_MEDIUM, WHISPER_TINY, WHISPER_BASE, WHISPER_SMALL, WHISPER_MEDIUM, WHISPER_LARGE_V3, WHISPER_TURBO];
+export const ALL_ASR_MODELS: readonly AsrModelSpec[] = [COHERE_TRANSCRIBE_2, COHERE_TRANSCRIBE_2_NANO, QWEN3_ASR_06B, QWEN3_ASR_17B, PARAKEET_TDT_V3, MOONSHINE_TINY, MOONSHINE_SMALL, MOONSHINE_MEDIUM, WHISPER_TINY, WHISPER_BASE, WHISPER_SMALL, WHISPER_MEDIUM, WHISPER_LARGE_V3, WHISPER_TURBO];
 
 export const ASR_MODELS: readonly AsrModelSpec[] = ALL_ASR_MODELS.filter((m) => !m.devOnly || DEV);
 

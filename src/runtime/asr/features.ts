@@ -184,7 +184,8 @@ export function whisperFeatures(audio: Float32Array, mels: number): Float32Array
  * Parakeet's input features (NVIDIA NeMo's, as transformers' ParakeetFeatureExtractor computes them): pre-emphasis
  * (0.97), a 512-point STFT every 160 samples with a 400-sample symmetric Hann window in its middle (zero-padded at the
  * edges), power through 128 Slaney mel filters, natural log (+2⁻²⁴), then each band normalized to zero mean and unit
- * deviation over the clip. Returns [frames][128], row-major, frames = samples / 160 (whole frames).
+ * deviation over the clip. Returns [frames][128], row-major, frames = samples / 160 (whole frames). Cohere Transcribe 2
+ * reads the same features (CohereAsrFeatureExtractor, without its 1e-5 dither).
  */
 export function parakeetFeatures(audio: Float32Array): { features: Float32Array; frames: number } {
   const mels = 128;

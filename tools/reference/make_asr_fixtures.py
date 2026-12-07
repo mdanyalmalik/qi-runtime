@@ -1,7 +1,10 @@
 """Fixtures for the speech-recognition front ends (src/runtime/asr/*.test.ts): 2 s of a LibriSpeech clip as int16, and
 transformers' features for it (Whisper's log-mel at 80 and 128 bands, first 210 frames), plus tokenizer decodes.
 
-    tools/export/.venv/bin/python tools/reference/make_asr_fixtures.py
+    tools/export/.venv/bin/python tools/reference/make_asr_fixtures.py [cohere]
+
+`cohere` writes only cohere-asr.json: CohereAsrFeatureExtractor's features for the same 2 s (dither off) and decodes
+with Cohere Transcribe 2's tokenizer.
 """
 
 import base64
@@ -65,5 +68,33 @@ def main():
     print('wrote', OUT / 'asr-tokenizers.json')
 
 
+def cohere():
+    from transformers import CohereAsrFeatureExtractor, PreTrainedTokenizerFast
+    src = ROOT / 'tools' / 'export' / '.cache' / 'hf' / 'cohere-transcribe-2.0-nano'
+    audio, _ = next(librispeech(1))
+    x = np.clip(np.round(audio[:32000] * 32767), -32768, 32767).astype(np.int16).astype(np.float32) / 32767
+    cfg = json.loads((src / 'processor_config.json').read_text())['feature_extractor']
+    fe = CohereAsrFeatureExtractor(**{k: v for k, v in cfg.items() if k != 'feature_extractor_type'} | {'dither': 0.0})
+    out = fe(x, sampling_rate=16000, return_tensors='pt')
+    valid = int(out['attention_mask'][0].sum())
+    feats = out['input_features'][0][:valid].numpy().astype(np.float32)
+    tok = PreTrainedTokenizerFast(tokenizer_file=str(src / 'tokenizer.json'))
+    texts = ['Mister Quilter is the apostle of the middle classes.', "Nor is it — naïve, 1,234 «ok»? Ça va, Grüße!",
+             '很多人认为他们并非恐龙，因为他们有羽毛会飞。', 'ロスB数が小さいほど', 'Ως εκ τούτου 🙂']
+    decode = [{'ids': tok.encode(t, add_special_tokens=False), 'text': tok.decode(tok.encode(t, add_special_tokens=False), skip_special_tokens=True).strip()}
+              for t in texts]
+    # Decoder prompts as the processor's chat template renders them, tokenized after the decoder start token (▁).
+    import jinja2
+    template = jinja2.Environment().from_string((src / 'chat_template.jinja').read_text())
+    gen = json.loads((src / 'generation_config.json').read_text())
+    prompts = []
+    for language, mode in (('en', 'verbatim'), ('ja', 'clean'), (None, 'verbatim'), (None, 'clean')):
+        messages = [{'role': 'user', 'content': [{'type': 'audio'}, {'type': 'text', 'language': language, 'transcript_mode': mode}]}]
+        text = template.render(messages=messages, add_generation_prompt=True, raise_exception=lambda m: (_ for _ in ()).throw(ValueError(m)))
+        prompts.append({'language': language or 'auto', 'mode': mode, 'ids': [gen['decoder_start_token_id'], *tok.encode(text, add_special_tokens=False)]})
+    (OUT / 'cohere-asr.json').write_text(json.dumps({'frames': valid, 'features': b64(feats), 'decode': decode, 'prompts': prompts}, ensure_ascii=False))
+    print('wrote', OUT / 'cohere-asr.json', valid, 'frames')
+
+
 if __name__ == '__main__':
-    main()
+    cohere() if sys.argv[1:] == ['cohere'] else main()

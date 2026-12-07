@@ -11,6 +11,8 @@ import type { ByteSource } from '../onnx/external-weights';
 import { createGraphSession } from '../onnx/onnx-adapter';
 import { getOrt } from '../onnx/ort-env';
 import { ASR_SAMPLE_RATE, parakeetFeatures, speechWindows, WHISPER_FRAMES, WHISPER_SAMPLES, whisperFeatures } from './features';
+import { coherePrompt, type CohereConfig } from './cohere-prompt';
+import { joinText } from './join-text';
 import { PieceDecoder } from './piece-decoder';
 import { parseQwen3Asr, qwen3AsrPrompt } from './qwen3-asr-text';
 import { fromHalf, toHalf } from '../image/schedulers';
@@ -22,7 +24,8 @@ export interface TranscriptionRequest {
   language?: string;
   /**
    * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
-   * runtime untouched; pipelines ignore options they don't know.
+   * runtime untouched; pipelines ignore options they don't know. Cohere Transcribe 2 reads `transcriptMode`:
+   * 'verbatim' (the default, as spoken) or 'clean' (fillers and repetitions left out).
    */
   pipelineOptions?: PipelineOptions;
 }
@@ -96,7 +99,7 @@ export class AsrEngine {
         // Parakeet's prediction and joint networks run once per frame on tiny inputs: faster on the CPU engine than
         // a GPU round trip per step.
         const onCpu = pipeline.kind === 'parakeet' && role !== 'encoder';
-        const encoderDecoder = pipeline.kind === 'whisper' || pipeline.kind === 'moonshine';
+        const encoderDecoder = pipeline.kind === 'whisper' || pipeline.kind === 'moonshine' || pipeline.kind === 'cohere-asr';
         let gpuOutputs: string[] = [];
         if (device && encoderDecoder) gpuOutputs = role === 'encoder' ? crossNames(pipeline) : role === 'decoder' ? kvNames(pipeline, 'present') : [];
         // Its logits too: a prompt's are hundreds of MB, of which only the last position's are read.
@@ -132,13 +135,14 @@ export class AsrEngine {
     const timings = { featuresMs: 0, encodeMs: 0, decodeMs: 0, totalMs: 0, tokens: 0 };
     let text = '';
     let language = request.language && request.language !== 'auto' ? request.language : '';
-    // At most 30 s at a time (Whisper's window; the others' too): longer audio goes window by window.
+    // At most 30 s at a time (Whisper's window; the others' too, but Cohere's 35 s): longer audio goes window by window.
     const kind = loaded.model.pipeline.kind;
-    const run = kind === 'whisper' ? whisperWindow : kind === 'moonshine' ? moonshineWindow : kind === 'qwen3-asr' ? qwenWindow : parakeetWindow;
+    const run: WindowRun = kind === 'whisper' ? whisperWindow : kind === 'moonshine' ? moonshineWindow : kind === 'qwen3-asr' ? qwenWindow : kind === 'cohere-asr' ? cohereWindow : parakeetWindow;
+    const windowSamples = kind === 'cohere-asr' ? COHERE_SAMPLES : WHISPER_SAMPLES;
     // Windows end in pauses where the audio allows (speechWindows), so a word isn't split between two.
-    for (const [from, to] of speechWindows(request.audio, WHISPER_SAMPLES)) {
+    for (const [from, to] of speechWindows(request.audio, windowSamples)) {
       const window = request.audio.subarray(from, to);
-      const piece = await run(loaded, window, language, timings, () => this.cancelRequested);
+      const piece = await run(loaded, window, language, timings, () => this.cancelRequested, request.pipelineOptions ?? {});
       if (!language) language = piece.language;
       if (piece.text) {
         text = joinText(text, piece.text);
@@ -236,6 +240,65 @@ async function whisperWindow(
     const average = tokens.length ? logprob / (tokens.length + 1) : 0;
     if (noSpeechProb > NO_SPEECH_THRESHOLD && average < LOGPROB_THRESHOLD) return { text: '', language };
     return { text: tokenizer.decode(trimRepeats(tokens), { skipSpecialTokens: true }).trim(), language };
+  } finally {
+    kv.dispose();
+    for (const tensor of Object.values(cross)) tensor.dispose();
+    timings.decodeMs += performance.now() - t;
+  }
+}
+
+/** Transcribes one window of audio (at most one model window long). */
+type WindowRun = (
+  loaded: Loaded,
+  audio: Float32Array,
+  language: string,
+  timings: TranscriptionResult['timings'],
+  cancelled: () => boolean,
+  options: PipelineOptions,
+) => Promise<{ text: string; language: string }>;
+
+/** Cohere Transcribe 2's window: 35 s (its feature extractor's max_audio_clip_s). */
+const COHERE_SAMPLES = 35 * ASR_SAMPLE_RATE;
+
+
+/**
+ * Cohere Transcribe 2: the prompt (language or <|unklang|>, and the transcript mode: `pipelineOptions.transcriptMode`
+ * 'verbatim', the default, keeps fillers and repetitions; 'clean' drops them), then greedy tokens to <|endoftext|>.
+ */
+async function cohereWindow(
+  loaded: Loaded,
+  audio: Float32Array,
+  language: string,
+  timings: TranscriptionResult['timings'],
+  cancelled: () => boolean,
+  options: PipelineOptions,
+): Promise<{ text: string; language: string }> {
+  const ort = getOrt();
+  const pipeline = loaded.model.pipeline as Extract<AsrPipeline, { kind: 'cohere-asr' }>;
+  const cfg = loaded.json.get(pipeline.config.path) as CohereConfig;
+  if (audio.length < 160 * 16 || rms(audio) < 1e-4) return { text: '', language };
+  let t = performance.now();
+  const { features, frames } = parakeetFeatures(audio);
+  timings.featuresMs += performance.now() - t;
+  t = performance.now();
+  const cross = await loaded.sessions.get('encoder')!.run({ input_features: new ort.Tensor('float32', features, [1, frames, 128]) });
+  timings.encodeMs += performance.now() - t;
+
+  t = performance.now();
+  const kv = new KvDecoder(loaded.sessions.get('decoder')!, pipeline, cross);
+  try {
+    const prompt = coherePrompt(cfg, language, options.transcriptMode);
+    const tokens: number[] = [];
+    let logits = await kv.step(prompt);
+    for (let i = prompt.length; i < cfg.max_length && !cancelled(); i++) {
+      const id = argmax(logits);
+      if (id === cfg.eos_token_id) break;
+      tokens.push(id);
+      if (repeating(tokens)) break;
+      logits = await kv.step([id]);
+    }
+    timings.tokens += tokens.length;
+    return { text: loaded.tokenizer.decode(trimRepeats(tokens), { skipSpecialTokens: true }).trim(), language };
   } finally {
     kv.dispose();
     for (const tensor of Object.values(cross)) tensor.dispose();
@@ -353,9 +416,6 @@ function trimRepeats(tokens: number[]): number[] {
   return tokens;
 }
 
-function joinText(a: string, b: string): string {
-  return a ? `${a} ${b}` : b;
-}
 
 interface ParakeetConfig {
   blank_token_id: number;

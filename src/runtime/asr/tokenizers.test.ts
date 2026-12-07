@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import fixture from './__fixtures__/asr-tokenizers.json';
+import cohere from './__fixtures__/cohere-asr.json';
 import { PieceDecoder } from './piece-decoder';
 import { parseQwen3Asr, qwen3AsrPrompt } from './qwen3-asr-text';
 
@@ -17,6 +18,13 @@ for (const [name, dir] of [['moonshine', 'moonshine-streaming-tiny'], ['parakeet
     }
   });
 }
+
+describe.skipIf(!has('cohere-transcribe-2.0-nano'))('PieceDecoder: Cohere Transcribe 2 (vs transformers)', () => {
+  const decoder = has('cohere-transcribe-2.0-nano') ? new PieceDecoder(json('cohere-transcribe-2.0-nano')) : null;
+  for (const { ids, text } of cohere.decode) {
+    it(JSON.stringify(text), () => expect(decoder!.decode(ids)).toBe(text));
+  }
+});
 
 describe.skipIf(!has('qwen3-asr-0.6b-hf'))('Qwen3-ASR prompt (vs transformers)', () => {
   const tokenizer = has('qwen3-asr-0.6b-hf') ? BpeTokenizer.fromJSON(json('qwen3-asr-0.6b-hf')) : null;
