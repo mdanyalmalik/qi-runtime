@@ -129,7 +129,9 @@ client.generateImage({ prompt: 'the cat from image 1 on the sofa from image 2', 
   OpenVINO on Intel GPUs and NPUs (the only way a web page reaches OpenVINO). It runs only when chosen;
   `recommendsWebnn()` says where it's likely to help (Intel GPUs on Windows). WebNN compiles each graph for fixed
   sizes, so the first image at a size takes longer; graphs run in float32 there (Core ML accumulates a float16 graph
-  in float16, which turns a UNet's output to noise), converted at the session's inputs and outputs.
+  in float16, which turns a UNet's output to noise), converted at the session's inputs and outputs. A graph WebNN
+  can't compile runs on WebGPU instead. Backends may expand 4-bit weights to full precision: FLUX.2 klein on macOS
+  ran out of memory on WebNN.
 - **Editing** (models with `edit`, FLUX.2 klein): up to `edit.maxImages` reference images, encoded by the VAE and
   given to the transformer beside the new image, as diffusers' Flux2KleinPipeline does.
 

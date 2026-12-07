@@ -57,6 +57,33 @@ describe('sessions per input size (WebNN)', () => {
   });
 });
 
+describe('a graph WebNN can’t compile', () => {
+  it('runs on the fallback (WebGPU) from then on', async () => {
+    const inputs = [{ name: 'x', type: 1, dims: [1, 'n'] as (number | string)[] }];
+    let attempts = 0;
+    let fallbacks = 0;
+    const session = new StaticShapeSession(
+      { inputs, outputs: [{ name: 'y', type: 1, dims: [] }] },
+      {},
+      async () => {
+        attempts++;
+        throw new Error('Integer overflow');
+      },
+      1,
+      null,
+      'textEncoder',
+      async () => {
+        fallbacks++;
+        return { run: async () => ({ y: 'from fallback' }), release: async () => {} } as unknown as InferenceSession;
+      },
+    );
+    const feeds = { x: { dims: [1, 4] } } as unknown as InferenceSession.FeedsType;
+    expect(await session.run(feeds)).toEqual({ y: 'from fallback' });
+    expect(await session.run(feeds)).toEqual({ y: 'from fallback' });
+    expect([attempts, fallbacks, session.onFallback]).toEqual([1, 1, true]);
+  });
+});
+
 describe('float types at the boundary (WebNN computes in float32)', () => {
   const make = (type: 'float16' | 'float32', data: Uint16Array | Float32Array, dims: readonly number[]) =>
     ({ type, data, dims, dispose() {} }) as unknown as import('onnxruntime-web/webgpu').Tensor;

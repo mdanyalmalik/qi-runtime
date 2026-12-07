@@ -1664,11 +1664,13 @@ export async function createGraphSession(
     graphEdit?: (graph: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer> | null;
     /** WebNN: how many sizes' sessions to keep (1 by default). */
     keepSizes?: number;
+    /** Names the graph in errors (WebNN compiles it at the first run). */
+    label?: string;
   } = {},
 ): Promise<InferenceSession> {
   const { matMulNBitsAccuracy, optimization = 'all', freeDimensions, quantizeWeights, computeFloat32, webnn, graphEdit } = options;
   const ort = await loadRuntime();
-  if (device && !webnn) {
+  if (device) {
     const adapter = await getGpuAdapter();
     if (adapter) ort.env.webgpu.adapter = adapter;
   }
@@ -1679,19 +1681,19 @@ export async function createGraphSession(
     const edited = graphEdit?.(input.bytes);
     return edited ? { ...input, bytes: edited } : input;
   };
-  const create = async (input: ReturnType<typeof prepare>, dims: Record<string, number> | undefined) => {
+  const create = async (input: ReturnType<typeof prepare>, dims: Record<string, number> | undefined, onWebnn = !!webnn) => {
     try {
       return await ort.InferenceSession.create(input.bytes, {
         externalData: input.externalData,
         ...(device &&
-          !webnn &&
+          !onWebnn &&
           gpuOutputs.length > 0 && {
             preferredOutputLocation: Object.fromEntries(gpuOutputs.map((name) => [name, 'gpu-buffer' as const])),
           }),
         // Buckets let a run reuse the buffers its earlier layers freed. "lazyRelease" (the chat models' mode) keeps
         // every intermediate of a run alive until it ends: for an image decoder at 512², several GB more at peak
         // (SD Turbo 9.7 → 5.2 GB, Z-Image 12.3 → 7.0 GB), at the cost of about 1–2 GB staying cached between runs.
-        executionProviders: webnn
+        executionProviders: onWebnn && webnn
           ? [{ name: 'webnn', deviceType: webnn.deviceType, context: webnn.context } as InferenceSession.ExecutionProviderConfig]
           : device
             ? [{ name: 'webgpu', device, storageBufferCacheMode: 'bucket' }]
@@ -1712,10 +1714,17 @@ export async function createGraphSession(
     const declared = computeFloat32 ? signature : graphSignature(prepare(false).bytes);
     releaseReadBuffer();
     const make = (type: 'float16' | 'float32', data: Uint16Array | Float32Array, dims: readonly number[]) => new ort.Tensor(type, data, dims);
-    return new StaticShapeSession(signature, freeDimensions ?? {}, (dims) => create(prepare(), dims), options.keepSizes ?? 1, {
-      signature: declared,
-      make,
-    }) as unknown as InferenceSession;
+    // A graph WebNN can't compile runs on WebGPU (when there's a device), in its own types and sizes.
+    const fallback = device ? () => create(prepare(computeFloat32), undefined, false) : null;
+    return new StaticShapeSession(
+      signature,
+      freeDimensions ?? {},
+      (dims) => create(prepare(), dims),
+      options.keepSizes ?? 1,
+      { signature: declared, make },
+      options.label,
+      fallback,
+    ) as unknown as InferenceSession;
   }
   return create(prepare(), undefined);
 }

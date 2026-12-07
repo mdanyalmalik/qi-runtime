@@ -260,6 +260,7 @@ function rewriteGraph(reader: BufferedReader, start: number, end: number, contex
   const weights = context.quantizeWeights ? planQuantizedMatMuls(reader, start, end, context, context.quantizeWeights, last, fused.replace) : null;
   if (weights) stats.extraFiles.push(...weights.files);
   const upcast = context.computeFloat32 ? new Float32Files() : null;
+  const halfTables = upcast ? lookupOnlyTables(reader, start, end) : new Set<string>();
   const dequant = planDequantMatMuls(reader, start, end, context, last);
   stats.extraFiles.push(...dequant.files);
   const out = new Writer();
@@ -299,6 +300,13 @@ function rewriteGraph(reader: BufferedReader, start: number, end: number, contex
       readNode(reader, fieldStart, payloadStart, fieldEnd).opType === 'MatMulNBits'
     ) {
       out.bytes(withIntAttribute(reader, payloadStart, fieldEnd, 'accuracy_level', context.matMulNBitsAccuracy));
+    } else if (upcast && field === GRAPH_NODE && wire === WIRE_LENGTH && halfTables.size > 0 && isHalfLookup(reader, fieldStart, payloadStart, fieldEnd, halfTables)) {
+      // A float16 table only looked up stays float16 (half the memory; a 1.5 GB float32 embedding overflows
+      // WebNN's sizes): the rows are cast to float32 after the lookup.
+      const node = readNode(reader, fieldStart, payloadStart, fieldEnd);
+      const half = `${node.outputs[0]!}/float16`;
+      out.bytes(rebuiltNode(reader, node, { outputs: [half] }));
+      out.bytes(nodeField('Cast', `${node.name || node.outputs[0]}/to_float32`, [half], [node.outputs[0]!], { to: TENSOR_TYPE_FLOAT }));
     } else if (upcast && field === GRAPH_NODE && wire === WIRE_LENGTH) {
       out.bytes(upcastNode(reader, payloadStart, fieldEnd));
     } else if (upcast && (field === GRAPH_INPUT || field === GRAPH_OUTPUT) && wire === WIRE_LENGTH) {
@@ -314,7 +322,13 @@ function rewriteGraph(reader: BufferedReader, start: number, end: number, contex
       [dequant.dropped, lookups.dropped, weights?.dropped].some((set) => set?.has(tensorName(reader, payloadStart, fieldEnd)))
     ) {
       // Replaced by its repacked copy.
-    } else if (upcast && field === GRAPH_INITIALIZER && wire === WIRE_LENGTH && tensorType(reader, payloadStart, fieldEnd) === TENSOR_TYPE_FLOAT16) {
+    } else if (
+      upcast &&
+      field === GRAPH_INITIALIZER &&
+      wire === WIRE_LENGTH &&
+      tensorType(reader, payloadStart, fieldEnd) === TENSOR_TYPE_FLOAT16 &&
+      !halfTables.has(tensorName(reader, payloadStart, fieldEnd))
+    ) {
       out.tag(GRAPH_INITIALIZER, WIRE_LENGTH);
       out.lengthDelimited(upcast.tensor(reader, payloadStart, fieldEnd, context));
     } else if (field === GRAPH_INITIALIZER && wire === WIRE_LENGTH) {
@@ -1562,6 +1576,26 @@ function halfBits(reader: BufferedReader, start: number, end: number, context: R
     return () => asHalf(file.read(offset, length));
   }
   return () => Uint16Array.from(ints);
+}
+
+/** Initializers read only as the table of Gather lookups (input 0): embeddings (computeFloat32 keeps them float16). */
+function lookupOnlyTables(reader: BufferedReader, start: number, end: number): Set<string> {
+  const inits = new Set<string>();
+  const lookups = new Set<string>();
+  const other = new Set<string>();
+  forEachField(reader, start, end, (field, wire, fieldStart, p, e) => {
+    if (wire !== WIRE_LENGTH) return;
+    if (field === GRAPH_INITIALIZER && tensorType(reader, p, e) === TENSOR_TYPE_FLOAT16) inits.add(tensorName(reader, p, e));
+    if (field !== GRAPH_NODE) return;
+    const node = readNode(reader, fieldStart, p, e);
+    node.inputs.forEach((input, i) => (node.opType === 'Gather' && node.domain === '' && i === 0 ? lookups : other).add(input));
+  });
+  return new Set([...lookups].filter((name) => inits.has(name) && !other.has(name)));
+}
+
+function isHalfLookup(reader: BufferedReader, fieldStart: number, payloadStart: number, end: number, tables: Set<string>): boolean {
+  const node = readNode(reader, fieldStart, payloadStart, end);
+  return node.opType === 'Gather' && node.domain === '' && tables.has(node.inputs[0] ?? '');
 }
 
 /** float32 copies of float16 initializers too big to keep inline, laid out in extra files (computeFloat32). */

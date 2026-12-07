@@ -336,6 +336,17 @@ describe('rewrites compute the same results (ONNX Runtime Web, CPU)', () => {
     const theirs = await run(r.original, { x: f16(x, [1, 3, 64]) });
     close(ours.y!, theirs.y!, 3e-3);
   });
+
+  it('computeFloat32 keeps a lookup-only table float16, casting the rows it reads', async () => {
+    const r = rewrite('rewrite-upcast-lookup', { computeFloat32: true });
+    expect(ops(r.graph)).toContain('Cast');
+    // The table's 64 KB stay float16: no float32 copy of it in an extra file.
+    expect(r.data.slice(1).reduce((n, f) => n + f.data.byteLength, 0)).toBeLessThan(500 * 64 * 4);
+    const ids = new ort.Tensor('int64', BigInt64Array.from([3n, 0n, 499n]), [1, 3]);
+    const ours = await run(r.graph, { ids }, r.data);
+    const theirs = await run(r.original, { ids });
+    close(ours.y!, theirs.y!, 3e-3);
+  });
 });
 
 function numbers(t: ort.Tensor): number[] {

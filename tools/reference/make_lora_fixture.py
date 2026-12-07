@@ -58,3 +58,17 @@ graph = helper.make_graph(
 model = helper.make_model(graph, opset_imports=[helper.make_opsetid('', 17), helper.make_opsetid(MS, 1)], ir_version=9)
 onnx.save(model, str(ROOT / 'src/runtime/onnx/__fixtures__/lora-branches.onnx'))
 print('ok')
+
+# src/runtime/onnx/__fixtures__/rewrite-upcast-lookup.onnx: a float16 embedding table (only looked up) and a float16
+# multiply, for computeFloat32 keeping lookup-only tables float16 (external-weights.test.ts).
+table = (rng.standard_normal((500, 64)) * 0.5).astype(np.float16)
+scale = rng.standard_normal(64).astype(np.float16)
+g2 = helper.make_graph(
+    [helper.make_node('Gather', ['table', 'ids'], ['rows'], name='/embed/Gather'),
+     helper.make_node('Mul', ['rows', 'scale'], ['y'], name='/scale/Mul')],
+    'rewrite-upcast-lookup', [helper.make_tensor_value_info('ids', TensorProto.INT64, [1, 3])],
+    [helper.make_tensor_value_info('y', TensorProto.FLOAT16, [1, 3, 64])],
+    [numpy_helper.from_array(table, 'table'), numpy_helper.from_array(scale, 'scale')])
+onnx.save(helper.make_model(g2, opset_imports=[helper.make_opsetid('', 17)], ir_version=9),
+          str(ROOT / 'src/runtime/onnx/__fixtures__/rewrite-upcast-lookup.onnx'))
+print('ok lookup')

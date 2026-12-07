@@ -92,6 +92,9 @@ export function convertFloat(tensor: Tensor, type: Tensor.Type, make: MakeTensor
   return type === 'float32' ? make('float32', Float32Array.from(values), tensor.dims) : make('float16', Uint16Array.from(values, floatToHalf), tensor.dims);
 }
 
+/** The backend couldn't create a session for the graph (as opposed to a run failing). */
+class CompileError extends Error {}
+
 export class StaticShapeSession {
   readonly inputNames: string[];
   readonly outputNames: string[];
@@ -101,6 +104,12 @@ export class StaticShapeSession {
   private readonly names: Set<string>;
 
   private readonly actualTypes: Map<string, Tensor.Type>;
+  /** Set once the graph runs on the fallback instead (it takes the declared types as they are). */
+  private fellBack: Promise<InferenceSession> | null = null;
+  /** Whether the graph runs on the fallback. */
+  get onFallback(): boolean {
+    return this.fellBack !== null;
+  }
 
   constructor(
     private readonly signature: { inputs: GraphValue[]; outputs: GraphValue[] },
@@ -109,6 +118,10 @@ export class StaticShapeSession {
     private readonly keep = 1,
     /** The signature the engine sees, when the graph's float types differ from it; and how to make tensors. */
     private readonly declared: { signature: { inputs: GraphValue[]; outputs: GraphValue[] }; make: MakeTensor } | null = null,
+    /** Names the graph in errors. */
+    private readonly label = 'graph',
+    /** A session elsewhere (WebGPU) for when this backend can't compile the graph: used from then on. */
+    private readonly fallback: (() => Promise<InferenceSession>) | null = null,
   ) {
     const shown = declared?.signature ?? signature;
     this.inputNames = shown.inputs.map((i) => i.name);
@@ -120,6 +133,20 @@ export class StaticShapeSession {
   }
 
   async run(feeds: InferenceSession.FeedsType, options?: InferenceSession.RunOptions): Promise<InferenceSession.ReturnType> {
+    if (this.fellBack) return (await this.fellBack).run(feeds, options);
+    try {
+      return await this.runHere(feeds, options);
+    } catch (err) {
+      if (!this.fallback || !(err instanceof CompileError)) throw err;
+      console.warn(`${err.message}; running the ${this.label} on WebGPU instead.`);
+      await this.releaseHere();
+      this.fellBack = this.fallback();
+      this.fellBack.catch(() => (this.fellBack = null));
+      return (await this.fellBack).run(feeds, options);
+    }
+  }
+
+  private async runHere(feeds: InferenceSession.FeedsType, options?: InferenceSession.RunOptions): Promise<InferenceSession.ReturnType> {
     const declared = this.declared;
     const created: Tensor[] = [];
     if (declared) {
@@ -143,7 +170,9 @@ export class StaticShapeSession {
         this.sessions.delete(oldest);
         await old.then((s) => s.release()).catch(() => {});
       }
-      session = this.create(dims);
+      session = this.create(dims).catch((err: unknown) => {
+        throw new CompileError(`The ${this.label} couldn’t be prepared for these sizes (${JSON.stringify(dims)}): ${err instanceof Error ? err.message : String(err)}`);
+      });
       this.sessions.set(key, session);
       session.catch(() => this.sessions.delete(key));
     }
@@ -159,9 +188,16 @@ export class StaticShapeSession {
     return result as InferenceSession.ReturnType;
   }
 
-  async release(): Promise<void> {
+  private async releaseHere(): Promise<void> {
     const all = [...this.sessions.values()];
     this.sessions.clear();
     await Promise.all(all.map((s) => s.then((x) => x.release()).catch(() => {})));
+  }
+
+  async release(): Promise<void> {
+    await this.releaseHere();
+    const fellBack = this.fellBack;
+    this.fellBack = null;
+    await fellBack?.then((s) => s.release()).catch(() => {});
   }
 }

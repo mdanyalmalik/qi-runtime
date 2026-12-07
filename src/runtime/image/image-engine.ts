@@ -167,11 +167,12 @@ export class ImageEngine {
     const adapters = await readAdapters(model, pipeline, options);
     const loaded: Loaded = { model, pipeline, sessions: new Map(), ...tokenizers(pipeline, files) };
     let device: GPUDevice | null = null;
-    if (processor === 'gpu' && !webnn) {
+    if (processor === 'gpu') {
       try {
         device = await getGpuDevice();
       } catch (err) {
-        throw new RuntimeError('load-failed', `The GPU could not be opened: ${message(err)}`, true);
+        // With WebNN the WebGPU device is only the fallback for graphs WebNN can't compile.
+        if (!webnn) throw new RuntimeError('load-failed', `The GPU could not be opened: ${message(err)}`, true);
       }
     }
     let reports: LoraReport[] = [];
@@ -212,6 +213,7 @@ export class ImageEngine {
             webnn,
             // Small graphs keep a session per size (the decoder's last attention chunk is smaller than the others).
             keepSizes: bytesOf(g) > 500e6 ? 1 : 4,
+            label: graphRole,
             graphEdit: graphRole === role ? graphEdit : undefined,
           }),
         );
