@@ -68,7 +68,9 @@ export type RuntimeErrorCode =
   /** A LoRA adapter couldn't be read, or matches no layer of the model (see image/lora.ts). */
   | 'invalid-adapter'
   /** The chosen accelerator (WebNN on a GPU or NPU) isn't available in this browser (see onnx/webnn.ts). */
-  | 'accelerator-unavailable';
+  | 'accelerator-unavailable'
+  /** A request is malformed (a missing or out-of-range field, named in the message). */
+  | 'invalid-request';
 
 export interface RuntimeErrorInfo {
   code: RuntimeErrorCode;
@@ -160,7 +162,8 @@ export interface GenerationOptions {
 
 export interface GenerationRequest {
   turns: ChatTurn[];
-  options: GenerationOptions;
+  /** Overrides of the model's defaults (ModelSpec.generation); leave out, or set only what you change. */
+  options?: Partial<GenerationOptions>;
   /**
    * Options only a particular pipeline reads (e.g. a decoding setting of one model family), passed through the
    * runtime untouched; pipelines ignore options they don't know.

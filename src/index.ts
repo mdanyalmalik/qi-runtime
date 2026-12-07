@@ -34,7 +34,7 @@ export type { TranscriptionRequest, TranscriptionResult } from './runtime/asr/as
 // Models: the built-in catalogues, and registering more.
 export { validateModel, validateModels, ModelSpecError, type SpecIssue } from './catalogue/validate';
 export type { ModelRegistration, ModelTask, SpecOf } from './catalogue/registry';
-export { findAnyModel, modelName, modelWeightBytes, type AnyModel } from './catalogue/index';
+export { findAnyModel, modelIds, modelName, modelWeightBytes, type AnyModel } from './catalogue/index';
 export { catalogue as CHAT_MODELS, findModel, type ArtifactFile, type ModelArchitecture, type ModelSpec, type OnnxArtifact, type Precision } from './catalogue/models';
 export { SPEECH_MODELS, findSpeechModel, type SpeechModelSpec, type SpeechPipeline, type SpeechSettings, type SpeechVoice } from './catalogue/speech-models';
 export { ASR_MODELS, findAsrModel, type AsrModelSpec, type AsrPipeline } from './catalogue/asr-models';

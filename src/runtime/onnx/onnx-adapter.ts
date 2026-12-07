@@ -41,6 +41,7 @@ import {
   RuntimeError,
   type ChatTurn,
   type FinishReason,
+  type GenerationOptions,
   type GenerationRequest,
   type GenerationResult,
   type LoadedArtifacts,
@@ -80,6 +81,7 @@ import { draftSessionOptions, EagleDrafter } from './eagle-drafter';
 import { MtpDrafter } from './mtp-drafter';
 import { prefillChunkTokens } from './limits';
 import { opsetImports, splitMoe } from './moe-split';
+import { checkTurns, resolveGenerationOptions } from '../generation-options';
 import { createStreamedSession, type StreamedSession } from './moe-stream';
 import { getOrt, loadOrt, type Ort } from './ort-env';
 import { DEV } from '../../config/env';
@@ -538,7 +540,14 @@ export class OnnxWebGpuAdapter implements RuntimeAdapter {
     this.generating = true;
     this.cancelRequested = false;
 
-    const { options } = request;
+    let options: GenerationOptions;
+    try {
+      checkTurns(request.turns);
+      options = resolveGenerationOptions(loaded.model.generation, request.options);
+    } catch (err) {
+      this.generating = false;
+      throw err;
+    }
     const start = performance.now();
     let cache: KvCache = [];
     // Tokens `cache` covers; null once it can't be kept (cancelled mid-prefill, failed).
@@ -874,6 +883,7 @@ export class OnnxWebGpuAdapter implements RuntimeAdapter {
   countTokens(turns: ChatTurn[], thinking?: boolean): { tokens: number; contextTokens: number } {
     const loaded = this.loaded;
     if (!loaded) throw new RuntimeError('not-loaded', 'No chat model is loaded.');
+    checkTurns(turns);
     return { tokens: this.formatterFor(loaded, thinking).format(turns).length, contextTokens: loaded.model.generation.contextTokens };
   }
 

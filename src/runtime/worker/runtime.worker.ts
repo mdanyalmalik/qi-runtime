@@ -24,6 +24,7 @@ import { findImageModel, IMAGE_MODELS, imageModelFiles, isRunnable, type ImageMo
 import { findSpeechModel, SPEECH_MODELS, speechModelFiles, type SpeechModelSpec } from '../../catalogue/speech-models';
 import { ASR_MODELS, asrModelFiles, findAsrModel, type AsrModelSpec } from '../../catalogue/asr-models';
 import { addRegistrations, clearRegistrations, registeredModels, type ModelRegistration } from '../../catalogue/registry';
+import { unknownModelText } from '../../catalogue/index';
 import { configureDatabase } from '../../store/db';
 import { TASK_HANDLERS, type Engines, type EngineName } from './task-handlers';
 import type { TaskName } from '../tasks';
@@ -253,7 +254,7 @@ function throwIfCancelled(signal: AbortSignal): void {
 
 function requireModel(modelId: string): ModelSpec {
   const model = findModel(modelId);
-  if (!model) throw new RuntimeError('load-failed', `Unknown model ${modelId}`);
+  if (!model) throw new RuntimeError('load-failed', unknownModelText(modelId), false);
   return model;
 }
 
@@ -861,7 +862,7 @@ async function memoryCheck(requestId: number, targetBytes: number): Promise<Memo
 
 async function deleteModel(modelId: string): Promise<null> {
   const model = storedModels().find((m) => m.id === modelId);
-  if (!model) throw new RuntimeError('load-failed', `Unknown model ${modelId}`);
+  if (!model) throw new RuntimeError('load-failed', unknownModelText(modelId), false);
   if (loading?.modelId === modelId) throw new RuntimeError('busy', 'Cancel the load before deleting the model.');
   if (!(await store.init())) return null;
   try {
