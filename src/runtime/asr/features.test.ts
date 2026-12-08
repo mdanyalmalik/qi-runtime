@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BpeTokenizer } from '../../tokenizer/bpe-tokenizer';
 import fixture from './__fixtures__/whisper-features.json';
 import parakeet from './__fixtures__/parakeet-features.json';
+import cohere from './__fixtures__/cohere-asr.json';
 import { fft, parakeetFeatures, resample, WHISPER_FRAMES, whisperFeatures, speechWindows } from './features';
 
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
@@ -29,6 +30,17 @@ describe('parakeetFeatures (vs transformers’ ParakeetFeatureExtractor)', () =>
     const expected = new Float32Array(fromB64(parakeet.features));
     const got = parakeetFeatures(audio);
     expect(got.frames).toBe(parakeet.frames);
+    let worst = 0;
+    for (let i = 0; i < expected.length; i++) worst = Math.max(worst, Math.abs(got.features[i]! - expected[i]!));
+    expect(worst).toBeLessThan(2e-3);
+  });
+});
+
+describe('parakeetFeatures as Cohere Transcribe 2 reads them (vs transformers’ CohereAsrFeatureExtractor, no dither)', () => {
+  it('matches', () => {
+    const expected = new Float32Array(fromB64(cohere.features));
+    const got = parakeetFeatures(audio);
+    expect(got.frames).toBe(cohere.frames);
     let worst = 0;
     for (let i = 0; i < expected.length; i++) worst = Math.max(worst, Math.abs(got.features[i]! - expected[i]!));
     expect(worst).toBeLessThan(2e-3);

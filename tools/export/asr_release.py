@@ -41,6 +41,10 @@ def moonshine(size: str, name: str, wer: tuple):
             'quant': 'linear layers 8-bit, the token embedding lookup 4-bit, the encoder\'s convolutions 8-bit', 'wer': wer}
 
 
+COHERE_FILES = ['encoder.onnx', 'decoder.onnx', 'cohere.json', 'tokenizer.json', 'tokenizer_config.json', 'config.json', 'generation_config.json',
+                'processor_config.json', 'chat_template.jinja']
+
+
 # wer: (transformers, ours) on the 73 LibriSpeech validation clips (asr_eval.py, Whisper's normalizer, greedy).
 MODELS = {
     'whisper-tiny': whisper('tiny', 'Whisper Tiny', 'Whisper-Tiny-ONNX-WebGPU', 'q8g4', APACHE,
@@ -67,6 +71,28 @@ MODELS = {
                        'dir': EXPORTS / 'asr' / 'qwen3-asr-1.7b', 'license': APACHE, 'family': 'qwen3-asr', 'wer': (0.0317, 0.0334),
                        'quant': 'the language model 4-bit (round to nearest: k-quant needed more memory than our export machine had)',
                        'files': None, 'measured': 'in Chrome with ONNX Runtime Web on WebGPU, the graphs as shipped'},
+    'cohere-transcribe-2-nano': {
+        'source': 'CohereLabs/cohere-transcribe-2.0-nano', 'name': 'Cohere Transcribe 2 Nano', 'repo': 'Cohere-Transcribe-2-Nano-ONNX-WebGPU',
+        'dir': EXPORTS / 'asr' / 'cohere-transcribe-2.0-nano' / 'q8g4', 'license': APACHE, 'family': 'cohere-asr', 'wer': (0.0274, 0.0282),
+        'files': COHERE_FILES,
+        'float_check': "In float32 its transcripts matched transformers' exactly on the 28 FLEURS clips in the original's tests/ "
+                       "(each in its language and with the language detected).",
+        'quant': "the encoder's linear layers and convolutions 8-bit; the decoder's linear layers and token embedding 4-bit. On the "
+                 "original's 28 FLEURS clips (14 languages, each given and detected) the character error rate was 7.08% with "
+                 "transformers and 7.16% with these files",
+    },
+    'cohere-transcribe-2': {
+        'source': 'CohereLabs/cohere-transcribe-2.0', 'name': 'Cohere Transcribe 2', 'repo': 'Cohere-Transcribe-2-ONNX-WebGPU',
+        'dir': EXPORTS / 'asr' / 'cohere-transcribe-2.0' / 'q4c8g4', 'license': APACHE, 'family': 'cohere-asr', 'wer': (0.0274, 0.0257),
+        'files': ['encoder.onnx.data', *COHERE_FILES],
+        'float_check': "In float32 (8 GB, too big to compare end to end with transformers here) the encoder's parts, run one "
+                       "after another, matched PyTorch to within 0.03% of its largest output, and the decoder's logits to 1e-5; the "
+                       "same export of the Nano size gave transformers' transcripts exactly.",
+        'quant': "the encoder's linear layers 4-bit and its convolutions 8-bit (its weights in encoder.onnx.data); the decoder's "
+                 "linear layers and token embedding 4-bit. On the original's 28 FLEURS clips (14 languages, each given and "
+                 "detected) the character error rate was 6.53% with transformers and 6.73% with these files. The encoder was "
+                 "exported in six parts (one process each, to bound memory), each quantized, then joined into one graph",
+    },
     'parakeet-tdt-0.6b-v3': {
         'source': 'nvidia/parakeet-tdt-0.6b-v3', 'name': 'Parakeet TDT 0.6B v3', 'repo': 'Parakeet-TDT-0.6B-v3-ONNX-WebGPU',
         'dir': EXPORTS / 'asr' / 'parakeet-tdt-0.6b-v3' / 'q4c8', 'license': CC_BY, 'family': 'parakeet', 'wer': (0.0334, 0.0325),
@@ -156,6 +182,30 @@ FAMILY = {
                     "emitted and fed to the prediction network; t advances by the duration (at least 1 after a blank, and after 10 "
                     "tokens in a row at one step).",
     },
+    'cohere-asr': {
+        'exporter': 'export_cohere_asr.py',
+        'intro': "Cohere's [{name}](https://huggingface.co/{source}) speech recognition model (FastConformer encoder, Transformer "
+                 "decoder) as ONNX graphs for running in a web browser with ONNX Runtime Web's WebGPU backend, as used by Quick "
+                 "Inference: 16 kHz audio in, text out, in 14 languages (given, or detected by the model), verbatim or clean.",
+        'changes': "- Split into an encoder (with its projection to the decoder's width) that also computes every decoder layer's "
+                   "cross-attention keys (after their RMSNorm) and values, once per window of up to 35 s, and a decoder step with a "
+                   "key-value cache, written out in PyTorch from transformers' modules (cohere_asr_v2). {float_check}\n"
+                   "- Quantized without calibration (round to nearest, symmetric, blocks of 32): {quant}.\n"
+                   "- Not exported: the word timestamp heads.",
+        'files': "- `encoder.onnx`: `input_features` float32 `[1, T, 128]` (NeMo log-mel, normalized per band, as "
+                 "CohereAsrFeatureExtractor; valid frames only, at most 35 s) → `cross_key.{{i}}`, `cross_value.{{i}}` float32 "
+                 "`[1, heads, T', 128]` (T' ≈ T / 8) for each decoder layer.\n"
+                 "- `decoder.onnx`: `input_ids` int64 `[1, T]`, the cross keys and values, `past_key.{{i}}` / `past_value.{{i}}` "
+                 "float32 `[1, kv_heads, P, 128]` → `logits` float32 `[1, T, 16384]`, `present_key.{{i}}`, `present_value.{{i}}`. "
+                 "Rotary positions start at P.\n"
+                 "- `cohere.json`: the prompt's token ids (per language and transcript mode), the end token and the length limit.\n"
+                 "- `tokenizer.json`, `tokenizer_config.json`, `config.json`, `generation_config.json`, `processor_config.json`, "
+                 "`chat_template.jinja`: the original's.",
+        'decoding': "Greedy, as transformers' generate: the prompt `▁<|startofcontext|><|startoftranscript|><|pnc|>`, then "
+                    "`<|verbatim|>` or `<|clean|>`, then `<|en|>` (any of the 14) or `<|unklang|>` to detect the language, in one "
+                    "pass; then one token at a time until `<|endoftext|>` (512 positions at most). Longer audio is cut into "
+                    "windows of up to 35 s at quiet points and the texts joined.",
+    },
     'moonshine': {
         'exporter': 'export_moonshine.py',
         'intro': "Moonshine AI's [{name}](https://huggingface.co/{source}) English speech recognition model as ONNX graphs for running in "
@@ -222,7 +272,7 @@ def stage(key: str):
     # The original's licence text travels with the files (MIT asks for its notice; Apache 2.0 for a copy).
     licence = LICENSES / {'whisper': {'apache-2.0': 'apache-2.0.txt', 'mit': 'mit-openai-whisper.txt'},
                           'moonshine': {'mit': 'mit-moonshine.txt'}, 'qwen3-asr': {'apache-2.0': 'apache-2.0.txt'},
-                          'parakeet': {'cc-by-4.0': 'cc-by-4.0-parakeet.txt'}}[m['family']][m['license'][0]]
+                          'parakeet': {'cc-by-4.0': 'cc-by-4.0-parakeet.txt'}, 'cohere-asr': {'apache-2.0': 'apache-2.0.txt'}}[m['family']][m['license'][0]]
     shutil.copy(licence, out / 'LICENSE')
     print('staged', out)
 

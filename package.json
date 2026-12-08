@@ -1,6 +1,6 @@
 {
   "name": "qi-runtime",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run AI models in the browser on WebGPU: chat, image generation and editing (LoRA), text-to-speech and speech recognition, with downloads, storage and recovery handled. Free for noncommercial use (PolyForm Noncommercial).",
   "license": "PolyForm-Noncommercial-1.0.0",
   "homepage": "https://quickinf.com/runtime",
